@@ -32,6 +32,48 @@ Positive `tab_index` values precede ordinary tab stops, in ascending order. Nega
 
 Use `on_shortcut` for key combinations. Register handlers on `ui.root()` during window construction for events that also apply without a focused child. `Target::action` queues a typed action starting at a particular node without changing keyboard focus. For a menu command, register `on_action::<MyAction>` and send a value through `App::action`. It visits handlers on the focused path until one consumes it. Pointer, keyboard and menu handlers can call the same model methods.
 
+`Cx::key_input()` reports the physical position (for example `KeyQ`),
+logical key, modifiers, repeat state and any prospective text. On desktop
+the unmodified key follows the user's keyboard layout. Committed text
+arrives separately. Custom hosts can send a `KeyInput` through
+`App::key_input` and deliver `Event::Text` for unconsumed input.
+
+Use `bind_key` to send the same action as a menu item. A handler on
+the focused control has the first chance to consume the press. If the
+key reaches an ancestor with a matching binding, the action follows
+the focus path. `capture_action` sees it from the window inward and
+`on_action` from the focused control outward. Modals stop both paths.
+Use `App::has_action` to query whether the path has a handler.
+`WindowHandle::action` sends to the current focus after queued changes.
+
+```rust
+use fuju::prelude::*;
+
+fn draft(ui: &mut Ui) {
+    let value = ui.state(String::new());
+    let window = ui.window();
+    struct Submit;
+    ui.column(|ui| {
+        ui.text_field(value).multiline().size(320., 100.);
+    })
+    .on_action(move |cx, _: &Submit| {
+        println!("{}", value.cloned(cx));
+        value.set(cx, String::new());
+        true
+    })
+    .capture_shortcut(Shortcut::logical("Enter", Modifiers::default()),
+        move |cx| window.action(cx, Submit));
+    ui.root().bind_key(Shortcut::primary("Enter"), Submit);
+}
+```
+
+`capture_shortcut` takes the key before a child editor inserts a newline.
+Shift+Enter remains available for line breaks. `capture_shortcut_when`
+can turn this on or off from state. While composing, the input method
+keeps its keys. The remote client [reserves these keys](remote.md#protocol-scope)
+before the browser can change a field. To allow local event handlers to
+run but block an ancestor binding or focus traversal, use `block_shortcut`.
+
 ### Drag and drop
 
 Use `drag_source` to turn a press into a typed drag after movement, or after a touch and hold. The callback returns the value to carry, or `None` to decline. A drag owns that value until release or cancellation, even when the source row scrolls out of a lazy list. A target's `on_drop` receives a borrowed value and the drop point in local coordinates. Return false to pass the drop to an ancestor. Observe `Event::Drag` to draw feedback during enter, over and leave. A mounted source receives `DragFinished` with the result. Escape cancels a drag before it can dismiss a dialog.

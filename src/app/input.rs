@@ -61,6 +61,15 @@ impl App {
         }
         self.send(id, &Event::Edit(edit), false)
     }
+    pub(super) fn composing(&self, id: NodeId) -> bool {
+        let t = self.tree.borrow();
+        let n = &t.nodes[id];
+        if let Some(editor) = &n.editor {
+            editor.is_composing()
+        } else {
+            n.input_state().is_some_and(|s| s.marked.is_some())
+        }
+    }
     pub fn input_purpose(&self) -> Option<InputPurpose> {
         let t = self.tree.borrow();
         let n = t.nodes.get(self.focus?)?;

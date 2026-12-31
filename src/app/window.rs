@@ -121,6 +121,11 @@ impl WindowHandle {
     pub fn language(self) -> Read<String> {
         self.language.read()
     }
+    /// Dispatch an action at the current focus after earlier queued changes.
+    pub fn action(self, cx: &mut Cx, action: impl std::any::Any) {
+        self.requests
+            .update(cx, |q| q.push(ui::Request::FocusAction(Box::new(action))));
+    }
     pub fn request(self, cx: &mut Cx, request: WindowRequest) {
         self.requests
             .update(cx, |q| q.push(ui::Request::Window(request)));

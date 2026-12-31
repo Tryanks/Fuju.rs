@@ -273,6 +273,7 @@ impl Deref for Tx<'_> {
 pub struct Cx<'a> {
     tx: Tx<'a>,
     pub(crate) input: Option<crate::EventInfo>,
+    pub(crate) key: Option<Rc<crate::KeyInput>>,
     pub(crate) capture: bool,
     pub(crate) prevent: bool,
     scope: ScopeId,
@@ -296,6 +297,11 @@ impl Cx<'_> {
     /// coordinates. Positions in the event itself are local to the receiver.
     pub fn event_info(&self) -> Option<crate::EventInfo> {
         self.input
+    }
+    /// The physical position, unmodified key and prospective text of the
+    /// current key event. Also available to a bound action during dispatch.
+    pub fn key_input(&self) -> Option<&crate::KeyInput> {
+        self.key.as_deref()
     }
     /// Keep mouse movement and release routed to this receiver.
     pub fn capture_pointer(&mut self) {
@@ -554,6 +560,7 @@ impl Runtime {
             f(&mut Cx {
                 tx: Tx { runtime: rt },
                 input: None,
+                key: None,
                 capture: false,
                 prevent: false,
                 scope,

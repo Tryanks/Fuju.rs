@@ -88,6 +88,13 @@ update the window's signals. The bundled client reports preference changes
 through the appearance callback. The host does not provide separate popup
 surfaces or embedded WebViews.
 
+The bundled client also accepts field shortcut declarations (message
+129). A native field reports its ID and the version of a matching
+`capture_shortcut` with the key. Only declared captures and Tab suppress
+native field editing. The host ignores an obsolete capture after focus
+or enabled bindings change. Use the bundled scripts together with the
+server. An unmodified version 5 client does not know these extensions.
+
 The transport test uses a loopback socket. Run the remote tests with
 `cargo test --no-default-features --features remote-web --lib remote::`.
 

@@ -9,7 +9,7 @@ use winit::{
     dpi::{LogicalPosition, LogicalSize},
     event::{Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
-    keyboard::Key,
+    keyboard::{Key, PhysicalKey},
     window::{Window, WindowId},
 };
 #[cfg(target_os = "android")]
@@ -189,6 +189,43 @@ pub fn launch(events: EventLoop<HostEvent>, windows: Vec<WindowSpec>) -> Result<
         Ok(())
     }
 }
+fn logical_key(key: &Key) -> String {
+    match key {
+        Key::Character(s) => s.to_string(),
+        Key::Named(winit::keyboard::NamedKey::Super) => "Meta".into(),
+        Key::Named(k) => format!("{k:?}"),
+        Key::Dead(_) => "Dead".into(),
+        _ => String::new(),
+    }
+}
+
+fn key_input(event: &winit::event::KeyEvent, modifiers: Modifiers) -> KeyInput {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    let unmodified = {
+        use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+        let key = logical_key(&event.key_without_modifiers());
+        (!key.is_empty()).then_some(key)
+    };
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let unmodified = None;
+    use winit::keyboard::KeyCode;
+    let code = match event.physical_key {
+        PhysicalKey::Code(KeyCode::SuperLeft) => "MetaLeft".into(),
+        PhysicalKey::Code(KeyCode::SuperRight) => "MetaRight".into(),
+        PhysicalKey::Code(code) => format!("{code:?}"),
+        _ => String::new(),
+    };
+    KeyInput {
+        key: logical_key(&event.logical_key),
+        code,
+        unmodified,
+        text: event.text.as_ref().map(ToString::to_string),
+        modifiers,
+        down: event.state.is_pressed(),
+        repeat: event.repeat,
+    }
+}
+
 impl Surface {
     fn open(
         events: &ActiveEventLoop,
@@ -446,24 +483,18 @@ impl Surface {
                 is_synthetic: false,
                 ..
             } => {
-                let key = match event.logical_key {
-                    Key::Character(s) => s.to_string(),
-                    Key::Named(k) => format!("{k:?}"),
-                    _ => String::new(),
-                };
-                let down = event.state.is_pressed();
+                let input = key_input(&event, modifiers);
+                let down = input.down;
                 let paste = down
-                    && app.editing_convention().command(&key, modifiers)
+                    && app.editing_convention().command(&input.key, modifiers)
                         == Some(TextCommand::Paste);
-                let handled = app.event_with_clipboard(
-                    Event::Key {
-                        key,
-                        modifiers,
-                        down,
-                        repeat: event.repeat,
-                    },
-                    |text| clipboard.write(text),
-                );
+                let focused = app.focused();
+                let handled = app.key_input_with_clipboard(input, |text| clipboard.write(text));
+                // An event handler may have removed or replaced the editor.
+                if app.focused() != focused {
+                    self.after_input();
+                    return Ok(());
+                }
                 if !handled && paste {
                     if let Some(s) = clipboard.read() {
                         app.event(Event::Paste(s));
@@ -471,7 +502,7 @@ impl Surface {
                 } else if !handled
                     && down
                     && !modifiers.meta
-                    && !modifiers.ctrl
+                    && (!modifiers.ctrl || modifiers.alt)
                     && let Some(text) = event.text
                     && text.chars().all(|c| !c.is_control())
                 {

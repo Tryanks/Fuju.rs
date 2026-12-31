@@ -9,6 +9,8 @@ mod paint;
 pub use paint::*;
 mod event;
 pub use event::*;
+mod keyboard;
+pub use keyboard::*;
 mod text;
 pub use text::*;
 mod ui;
@@ -43,13 +45,14 @@ pub mod prelude {
         ClipShape, ClipboardFormat, CloseDecision, Color, ColorScheme, Corners, Cursor, Cx,
         DragData, DragPhase, Easing, Edges, EditingConvention, Element, Event, FieldOptions,
         FillRule, Font, FontFeature, Geometry, GradientStop, Image, ImageFit, ImageOptions, Input,
-        InputPurpose, Invalidate, Keyed, LayoutChildren, Limits, LineCap, LineJoin, LinearGradient,
-        ListAlign, ListInfo, ListPosition, LiveRegion, Modifiers, Movement, NodeId, Orientation,
-        Paint, PaintTarget, Path, Placement, Point, PointerEvents, PointerKind, PopupAlign,
-        PopupMode, PopupOptions, Preferences, Read, Rect, Reply, Role, Rx, ScrollSource,
-        SemanticNode, Size, State, Stroke, Target, TextAlign, TextBoundaries, TextCommand,
-        TextDirection, TextEdit, TextGeometry, TextHit, TextInput, TextInputState, TextLayout,
-        TextOptions, TextSelection, TextSpan, TextStyle, TextSystem, Toggle, Touch, Ui, ValueRange,
-        Vector, Verb, View, WindowHandle, WindowInfo, WindowRequest, bind,
+        InputPurpose, Invalidate, KeyInput, KeyMatch, Keyed, LayoutChildren, Limits, LineCap,
+        LineJoin, LinearGradient, ListAlign, ListInfo, ListPosition, LiveRegion, Modifiers,
+        Movement, NodeId, Orientation, Paint, PaintTarget, Path, Placement, Point, PointerEvents,
+        PointerKind, PopupAlign, PopupMode, PopupOptions, Preferences, Read, Rect, Reply, Role, Rx,
+        ScrollSource, SemanticNode, Shortcut, Size, State, Stroke, Target, TextAlign,
+        TextBoundaries, TextCommand, TextDirection, TextEdit, TextGeometry, TextHit, TextInput,
+        TextInputState, TextLayout, TextOptions, TextSelection, TextSpan, TextStyle, TextSystem,
+        Toggle, Touch, Ui, ValueRange, Vector, Verb, View, WindowHandle, WindowInfo, WindowRequest,
+        bind,
     };
 }
