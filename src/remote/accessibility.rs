@@ -3,7 +3,7 @@ use super::{
     fields::Fields,
     wire::{Bytes, WINDOW},
 };
-use crate::{App, NodeId, Role, SemanticNode, Size};
+use crate::{AccessAction, App, LiveRegion, NodeId, Orientation, Role, SemanticNode, Size, Toggle};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -65,20 +65,64 @@ impl Mirror {
         let id = n.id.to_u64();
         let r = n.bounds;
         let role = match n.role {
-            Role::Text => "generic",
+            Role::Group => "group",
             Role::Button => "button",
+            Role::Text => "generic",
             Role::TextInput => "textbox",
             Role::Image => "img",
             Role::CheckBox => "checkbox",
             Role::Link => "link",
             Role::List => "list",
             Role::ListItem => "listitem",
+            Role::Scroll => "group",
             Role::Dialog => "dialog",
             Role::Slider => "slider",
             Role::Document => "document",
-            Role::Group | Role::Scroll => "group",
+            Role::Menu => "menu",
+            Role::MenuBar => "menubar",
+            Role::MenuItem => "menuitem",
+            Role::MenuItemCheckBox => "menuitemcheckbox",
+            Role::MenuItemRadio => "menuitemradio",
+            Role::Switch => "switch",
+            Role::RadioButton => "radio",
+            Role::RadioGroup => "radiogroup",
+            Role::ComboBox => "combobox",
+            Role::ListBox => "listbox",
+            Role::Option => "option",
+            Role::TabList => "tablist",
+            Role::Tab => "tab",
+            Role::TabPanel => "tabpanel",
+            Role::Tree => "tree",
+            Role::TreeItem => "treeitem",
+            Role::Table => "table",
+            Role::Grid => "grid",
+            Role::Row => "row",
+            Role::RowHeader => "rowheader",
+            Role::ColumnHeader => "columnheader",
+            Role::Cell => "cell",
+            Role::GridCell => "gridcell",
+            Role::Toolbar => "toolbar",
+            Role::Tooltip => "tooltip",
+            Role::Progress => "progressbar",
+            Role::SpinButton => "spinbutton",
+            Role::ScrollBar => "scrollbar",
+            Role::Separator => "separator",
+            Role::Heading => "heading",
+            Role::Navigation => "navigation",
+            Role::Main => "main",
+            Role::Region => "region",
+            Role::Status => "status",
+            Role::Alert => "alert",
+            Role::Log => "log",
+            Role::Terminal => "log",
+            Role::Code => "code",
+            Role::Paragraph => "paragraph",
+            Role::Article => "article",
+            Role::Feed => "feed",
+            Role::Search => "search",
+            Role::Form => "form",
         };
-        let clickable = matches!(n.role, Role::Button | Role::CheckBox | Role::Link);
+        let info = &n.info;
         let mut attrs = json!({"role":role});
         if !n.name.is_empty() && n.role != Role::Text {
             attrs["aria-label"] = json!(n.name);
@@ -86,13 +130,84 @@ impl Mirror {
         if n.disabled {
             attrs["aria-disabled"] = json!("true");
         }
-        if n.role == Role::CheckBox {
-            attrs["aria-checked"] = json!(n.selected.to_string());
-        } else if n.selected {
-            attrs["aria-selected"] = json!("true");
+        if !info.description.is_empty() {
+            attrs["aria-description"] = json!(info.description);
+        }
+        if !info.shortcut.is_empty() {
+            attrs["aria-keyshortcuts"] = json!(info.shortcut);
+        }
+        if let Some(value) = &info.value {
+            attrs["aria-valuetext"] = json!(value);
+        }
+        if let Some(checked) = info.checked {
+            attrs["aria-checked"] = json!(match checked {
+                Toggle::On => "true",
+                Toggle::Off => "false",
+                Toggle::Mixed => "mixed",
+            });
+        }
+        if n.role.selectable() {
+            attrs["aria-selected"] = json!(n.selected.to_string());
+        }
+        if let Some(expanded) = info.expanded {
+            attrs["aria-expanded"] = json!(expanded.to_string());
+        }
+        if let Some(level) = info.level {
+            attrs["aria-level"] = json!(level.to_string());
+        }
+        if let Some(index) = info.position {
+            attrs["aria-posinset"] = json!(index.to_string());
+        }
+        if let Some(count) = info.count {
+            attrs["aria-setsize"] = json!(count.to_string());
+        }
+        if let Some(orientation) = info.orientation {
+            attrs["aria-orientation"] = json!(match orientation {
+                Orientation::Horizontal => "horizontal",
+                Orientation::Vertical => "vertical",
+            });
+        }
+        if let Some(live) = info.live {
+            attrs["aria-live"] = json!(match live {
+                LiveRegion::Polite => "polite",
+                LiveRegion::Assertive => "assertive",
+            });
+        }
+        for (name, enabled) in [
+            ("aria-busy", info.busy),
+            ("aria-required", info.required),
+            ("aria-readonly", info.read_only),
+            ("aria-multiselectable", info.multiselect),
+            ("aria-invalid", info.invalid),
+            ("aria-modal", n.modal),
+        ] {
+            if enabled {
+                attrs[name] = json!("true");
+            }
         }
         let mut node = json!({"lo":id as i32,"hi":(id>>32) as i32,"bounds":[r.x-x,r.y-y,r.width,r.height],
-            "focus":n.focusable&&!n.disabled,"focused":n.focused,"click":clickable&&!n.disabled});
+            "focus":n.focusable&&!n.disabled,"focused":n.focused,"click":n.clickable&&!n.disabled});
+        if let Some(range) = info.range {
+            attrs["aria-valuemin"] = json!(range.min.to_string());
+            attrs["aria-valuemax"] = json!(range.max.to_string());
+            attrs["aria-valuenow"] = json!(range.value.to_string());
+            if n.role == Role::Slider && !children.contains_key(&Some(n.id)) {
+                node["tag"] = json!("input");
+                node["type"] = json!("range");
+                node["value"] = json!(range.value.to_string());
+                node["setValue"] = json!(!info.read_only && !n.disabled);
+                attrs["min"] = json!(range.min.to_string());
+                attrs["max"] = json!(range.max.to_string());
+                attrs["step"] = json!(if range.step == 0. {
+                    "any".into()
+                } else {
+                    range.step.to_string()
+                });
+                if n.disabled {
+                    attrs["disabled"] = json!("");
+                }
+            }
+        }
         if let Some(field) = self.fields.get(&n.id) {
             node["field"] = json!(field);
             node["attrs"] = json!({"aria-owns":format!("fuju-field-{field}")});
@@ -112,16 +227,25 @@ impl Mirror {
         }
         node
     }
-    pub fn action(&self, app: &mut App, lo: i32, hi: i32, action: i32) {
+    pub fn action(&self, app: &mut App, lo: i32, hi: i32, action: i32, value: Option<&[u16]>) {
         let key = (hi as u32 as u64) << 32 | lo as u32 as u64;
-        if let Some(&id) = self.ids.get(&key) {
-            match action {
-                0 => {
-                    app.activate(id);
-                }
-                1 => app.focus(Some(id)),
-                _ => {}
+        let Some(&id) = self.ids.get(&key) else {
+            return;
+        };
+        let action = match action {
+            0 => AccessAction::Click,
+            1 => AccessAction::Focus,
+            2 => {
+                let Some(v) = value
+                    .and_then(|v| String::from_utf16(v).ok())
+                    .and_then(|s| s.parse::<f64>().ok())
+                else {
+                    return;
+                };
+                AccessAction::SetNumber(v)
             }
-        }
+            _ => return,
+        };
+        app.access(id, action);
     }
 }

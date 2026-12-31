@@ -3,6 +3,8 @@ use crate::{
     *,
 };
 use std::ops::Range;
+mod accessibility;
+pub use accessibility::*;
 mod engine;
 pub use engine::LayoutChildren;
 pub(crate) use engine::LayoutNode;
@@ -367,39 +369,6 @@ impl App {
             custom.caret()?
         };
         Some(n.world.bounds(r))
-    }
-    pub fn semantics(&self) -> Vec<SemanticNode> {
-        let t = self.tree.borrow();
-        t.order
-            .iter()
-            .map(|&id| {
-                let n = &t.nodes[id];
-                let mut parent = n.parent;
-                while let Some(p) = parent
-                    && t.nodes[p].fragment
-                {
-                    parent = t.nodes[p].parent
-                }
-                let name = if !n.name.is_empty() {
-                    n.name.clone()
-                } else if matches!(n.role, Role::Text | Role::Button) && n.text.is_some() {
-                    n.text.as_deref().unwrap_or_default().into()
-                } else {
-                    n.placeholder.clone()
-                };
-                SemanticNode {
-                    id,
-                    parent,
-                    role: n.role,
-                    name,
-                    bounds: n.bounds,
-                    disabled: !n.effective_enabled || !self.in_scope(id),
-                    focused: self.focus == Some(id),
-                    selected: n.selected,
-                    focusable: n.focusable,
-                }
-            })
-            .collect()
     }
 }
 impl Node {

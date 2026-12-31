@@ -124,3 +124,49 @@ A primary touch starts a press. Movement past the touch slop (eight logical pixe
 The native host writes selected text before it removes a cut selection. If the system refuses the write, the selection and the undo history remain unchanged. Desktop hosts keep the clipboard connection open across events. On Linux the Wayland data control protocol requires compositor support. X11 is the fallback. Mobile clipboard shortcuts use UIPasteboard or Android ClipboardManager. The host has no built-in mobile touch editing menu.
 
 Custom hosts can use `event_with_clipboard` with a writer returning a success flag. The plain `event` method accepts copied text into the application's local buffer. Retrieve it with `take_clipboard`.
+## Accessibility for an application control
+
+Use `role` and `name` on the element that owns the behavior. A control made
+of several elements should have one clear accessible name. Use
+`accessibility` to bind state that otherwise appears only in the drawing.
+
+```rust
+use fuju::prelude::*;
+
+fn zoom(ui: &mut Ui, percent: State<f64>) {
+    ui.text(percent.select(|v| format!("{v:.0}%")))
+        .role(Role::Slider)
+        .name("Zoom")
+        .focusable()
+        .accessibility(bind(move |rx| Accessibility {
+            range: Some(ValueRange::new(25., 400., percent.get(rx), 5.)),
+            orientation: Some(Orientation::Horizontal),
+            ..Default::default()
+        }))
+        .on_access(move |cx, action| {
+            if let AccessAction::SetNumber(value) = *action {
+                percent.set(cx, value);
+                return true;
+            }
+            false
+        });
+}
+```
+
+`App::access` handles focus, activation, scrolling and standard field changes.
+It converts increment and decrement requests into a clamped number. The
+application handles that number, expansion and context menus with
+`on_access` or `Element::event`. A control also needs handlers for ordinary
+pointer and keyboard input. The framework checks the current node lifetime,
+modal scope and enabled state before dispatch.
+
+`selected` reports selection on tabs, options, rows and tree items. It also
+supplies the default checked state of a check box, switch or radio button.
+For a third state supply `checked: Some(Toggle::Mixed)`. Set `expanded` to
+distinguish a collapsed branch from a leaf. A virtual list reports each
+mounted row's one-based position and the full item count. A node whose
+accessibility metadata sets `hidden` omits its entire subtree from the
+semantic tree. Keep interactive content outside such subtrees.
+
+The native host maps this information to AccessKit. The browser host
+maintains an ARIA mirror, including native range inputs for leaf sliders.

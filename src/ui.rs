@@ -191,6 +191,7 @@ pub(crate) struct Node {
     pub hidden: bool,
     pub key: String,
     pub role: Role,
+    pub access: Option<Arc<Accessibility>>,
     pub name: String,
     pub enabled: bool,
     pub focusable: bool,
@@ -320,6 +321,7 @@ impl Tree {
             hidden: false,
             key: String::new(),
             role: Role::Group,
+            access: None,
             name: String::new(),
             enabled: true,
             focusable: false,
@@ -929,6 +931,19 @@ impl View<'_> {
     }
     pub fn focusable(self) -> Self {
         self.modify(|n| n.focusable = true)
+    }
+    /// Metadata for the platform accessibility tree. The visual layout is unchanged.
+    pub fn accessibility(self, info: impl Input<Accessibility>) -> Self {
+        self.prop(info, false, |n, info| n.access = Some(Arc::new(info)))
+    }
+    pub fn on_access(
+        self,
+        mut handler: impl FnMut(&mut Cx, &AccessAction) -> bool + 'static,
+    ) -> Self {
+        self.on_event(move |cx, event| match event {
+            Event::Access(action) => handler(cx, action),
+            _ => false,
+        })
     }
     pub fn role(self, r: Role) -> Self {
         self.modify(|n| n.role = r)

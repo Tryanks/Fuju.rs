@@ -92,37 +92,7 @@ pub enum Event {
     Focus(bool),
     Hover(bool),
     Activate,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Role {
-    #[default]
-    Group,
-    Button,
-    Text,
-    TextInput,
-    Image,
-    CheckBox,
-    Link,
-    List,
-    ListItem,
-    Scroll,
-    Dialog,
-    Slider,
-    Document,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SemanticNode {
-    pub id: NodeId,
-    pub parent: Option<NodeId>,
-    pub role: Role,
-    pub name: String,
-    pub bounds: Rect,
-    pub disabled: bool,
-    pub focused: bool,
-    pub selected: bool,
-    pub focusable: bool,
+    Access(crate::AccessAction),
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -108,6 +108,19 @@ fn a_virtual_list_preserves_the_top_visible_key_and_fractional_position() {
     let anchor = app.find("1000").unwrap();
     assert!(app.find("0").is_none());
     assert_eq!(app.bounds(anchor).unwrap().y, -2.25);
+    let tree = app.semantics();
+    let row_id = tree
+        .iter()
+        .find(|n| n.id == anchor)
+        .unwrap()
+        .parent
+        .unwrap();
+    let row = tree.iter().find(|n| n.id == row_id).unwrap();
+    assert_eq!(row.role, Role::ListItem);
+    assert_eq!(
+        (row.info.position, row.info.count),
+        (Some(1001), Some(10_000))
+    );
     app.update(|cx| {
         rows.insert_at(cx, 0, 10_001, 20.);
         rows.insert(cx, 999, 36.75);

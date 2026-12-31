@@ -488,8 +488,13 @@ impl Page {
             (6, 2) => Event::WindowFocus(a[1] != 0.),
             (13, 1) => return Ok(false),
             (15, 5) => {
-                self.mirror
-                    .action(&mut self.app, a[1] as i32, a[2] as i32, a[3] as i32);
+                self.mirror.action(
+                    &mut self.app,
+                    a[1] as i32,
+                    a[2] as i32,
+                    a[3] as i32,
+                    c.strings.first().map(Vec::as_slice),
+                );
                 return Ok(true);
             }
             (0..=6 | 13 | 15 | 20, _) => return Err(invalid()),
