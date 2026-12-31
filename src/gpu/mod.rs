@@ -20,10 +20,20 @@ use winit::window::Window;
 const STORAGE_SHADER: &str = concat!(include_str!("scene.wgsl"), include_str!("storage.wgsl"));
 const TEXEL_SHADER: &str = concat!(include_str!("scene.wgsl"), include_str!("texels.wgsl"));
 
+/// Select a wgpu backend. The automatic mode tries Vulkan, then GL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GpuBackend {
+    #[default]
+    Auto,
+    Vulkan,
+    Gl,
+}
+
 /// A window surface and the resources tied to its rendering device.
 pub struct Renderer {
     window: Arc<Window>,
     state: Option<State>,
+    backend: GpuBackend,
     fonts: crate::PortableFonts,
 }
 
@@ -32,10 +42,18 @@ impl Renderer {
         Self::with_fonts(window, crate::PortableFonts::default())
     }
     pub fn with_fonts(window: Arc<Window>, fonts: crate::PortableFonts) -> Result<Self, String> {
-        let state = Some(State::open(&window, fonts.clone())?);
+        Self::with_backend(window, fonts, GpuBackend::Auto)
+    }
+    pub fn with_backend(
+        window: Arc<Window>,
+        fonts: crate::PortableFonts,
+        backend: GpuBackend,
+    ) -> Result<Self, String> {
+        let state = Some(State::open(&window, fonts.clone(), backend)?);
         Ok(Self {
             window,
             state,
+            backend,
             fonts,
         })
     }
@@ -62,7 +80,7 @@ impl Renderer {
                 .is_none_or(|s| s.lost.load(Ordering::Acquire))
             {
                 self.state = None;
-                self.state = Some(State::open(&self.window, self.fonts.clone())?);
+                self.state = Some(State::open(&self.window, self.fonts.clone(), self.backend)?);
             }
             let state = self.state.as_mut().unwrap();
             if !state.configured || state.config.width != w || state.config.height != h {
@@ -148,8 +166,35 @@ fn required_limits(adapter: &Adapter, storage: bool) -> Limits {
 }
 
 impl State {
-    fn open(window: &Arc<Window>, fonts: crate::PortableFonts) -> Result<Self, String> {
-        let desc = InstanceDescriptor::new_with_display_handle(Box::new(window.clone()));
+    fn open(
+        window: &Arc<Window>,
+        fonts: crate::PortableFonts,
+        preference: GpuBackend,
+    ) -> Result<Self, String> {
+        let backend = |backends| {
+            Self::open_backend(
+                window,
+                fonts.clone(),
+                backends,
+                preference == GpuBackend::Auto,
+            )
+        };
+        match preference {
+            GpuBackend::Vulkan => backend(Backends::VULKAN),
+            GpuBackend::Gl => backend(Backends::GL),
+            GpuBackend::Auto => backend(Backends::VULKAN).or_else(|vk| {
+                backend(Backends::GL).map_err(|gl| format!("Vulkan: {vk}. GL: {gl}"))
+            }),
+        }
+    }
+    fn open_backend(
+        window: &Arc<Window>,
+        fonts: crate::PortableFonts,
+        backends: Backends,
+        automatic: bool,
+    ) -> Result<Self, String> {
+        let mut desc = InstanceDescriptor::new_with_display_handle(Box::new(window.clone()));
+        desc.backends = backends;
         let instance = Instance::new(desc);
         let surface = instance
             .create_surface(window.clone())
@@ -159,6 +204,17 @@ impl State {
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
+        if automatic && cfg!(target_os = "android") && backends == Backends::VULKAN {
+            let info = adapter.get_info();
+            // The emulator's gfxstream Vulkan driver can stall permanently
+            // compiling the quad pipeline on SwiftShader. Try wgpu's GLES
+            // backend before allocating a device on that adapter.
+            if info.name.contains("SwiftShader")
+                && (info.name.contains("GFXStream") || info.driver.contains("gfxstream"))
+            {
+                return Err("Android SwiftShader over gfxstream requires GLES".into());
+            }
+        }
         let mut config = surface
             .get_default_config(&adapter, 1, 1)
             .ok_or("No compatible surface format")?;

@@ -71,12 +71,13 @@ For Apple builds install the matching Xcode SDK. Windows builds use the MSVC too
 - [Rendering, text and image backends](docs/rendering.md)
 - [Remote browser sessions](docs/remote.md)
 - [Embedded web content](docs/webview.md)
+- [Android activity and input](docs/android.md)
 - [Examples](examples) and [regression tests](tests)
 
 Use `cargo doc --all-features --no-deps --open` for the API on your platform. Run `cargo test --locked --all-features` and `cargo test --locked --all-features --examples` to check a development build. Browser transport tests open ephemeral loopback sockets. Native renderer tests on Linux require a GPU or a software Vulkan driver.
 
 ## Scope
 
-This is an early core with its own API. It does not aim for source compatibility with the C# framework. It provides a text field, focus and activation, scrolling, popups, virtualization, animation and custom elements. Style systems and application controls live in the application. Some host capabilities differ. Native scenes redraw the presentation target in full, remote sessions implement a subset of the v4 protocol, and child WebViews require macOS, iOS, Windows or Linux (X11 and Wayland). The mobile shells and distribution packaging belong to the host application.
+This is an early core with its own API. It does not aim for source compatibility with the C# framework. It provides a text field, focus and activation, scrolling, popups, virtualization, animation and custom elements. Style systems and application controls live in the application. Some host capabilities differ. Native scenes redraw the presentation target in full, remote sessions implement a subset of the v4 protocol, and child WebViews require macOS, iOS, Windows, Linux (X11 and Wayland) or an Android app with the WebView companion. The mobile shells and distribution packaging belong to the host application.
 
 Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

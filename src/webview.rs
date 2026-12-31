@@ -5,14 +5,24 @@
 use crate::{Addr, App, Cx, Gone, NodeId, Rect, Role, TextInput, Ui, View};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use winit::window::Window;
+#[cfg(not(target_os = "android"))]
 pub use wry;
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(not(target_os = "android"))]
 mod desktop;
+#[cfg(target_os = "android")]
+use android::Page;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(not(target_os = "android"))]
 mod snapshot;
+#[cfg(not(target_os = "android"))]
 use desktop::Page;
 
+#[cfg(not(target_os = "android"))]
 type Configure = Rc<dyn for<'a> Fn(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>>;
+
 /// Options applied before the first navigation. A hidden size permits
 /// loading a background page before it has a visible layout rectangle.
 #[derive(Default, Clone)]
@@ -69,6 +79,14 @@ enum Command {
 /// [Gone] means the original node's scope has closed.
 #[derive(Clone)]
 pub struct WebViewHandle(Addr<Command>);
+
+fn message(target: &str, text: &str) -> String {
+    format!(
+        "window.postMessage({}, {})",
+        serde_json::Value::String(text.to_owned()),
+        serde_json::Value::String(target.to_owned())
+    )
+}
 
 impl Command {
     fn failed(self, events: &Listeners, error: String) {
@@ -185,6 +203,7 @@ impl Listeners {
 pub(crate) struct Mount {
     source: Source,
     options: Rc<WebOptions>,
+    #[cfg(not(target_os = "android"))]
     configure: Option<Configure>,
     #[cfg(target_os = "linux")]
     link: linux::Link,
@@ -233,6 +252,7 @@ impl Ui<'_> {
         view.tree.borrow_mut().nodes[id].webview = Some(Mount {
             source: Source::Url("about:blank".into()),
             options: Default::default(),
+            #[cfg(not(target_os = "android"))]
             configure: None,
             #[cfg(target_os = "linux")]
             link,
@@ -266,6 +286,7 @@ impl View<'_> {
     }
     /// Customize the system browser builder before loading the first document.
     /// A replacement handler assumes responsibility for that event.
+    #[cfg(not(target_os = "android"))]
     pub fn configure_webview(
         self,
         f: impl for<'a> Fn(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> + 'static,
@@ -309,18 +330,26 @@ struct Bounds {
     right: i32,
     bottom: i32,
     scale: f32,
+    /// Visible device-pixel edges, relative to the window, before converting
+    /// to the browser child's coordinates.
+    viewport: [i32; 4],
 }
 
 impl Bounds {
     fn new(bounds: Rect, scale: f32) -> Self {
         // Child surfaces are rasterized by the OS. Snap the edges separately
         // so two adjacent rectangles have exactly one common boundary.
+        let left = (bounds.x * scale).round() as i32;
+        let top = (bounds.y * scale).round() as i32;
+        let right = (bounds.right() * scale).round() as i32;
+        let bottom = (bounds.bottom() * scale).round() as i32;
         Self {
-            left: (bounds.x * scale).round() as i32,
-            top: (bounds.y * scale).round() as i32,
-            right: (bounds.right() * scale).round() as i32,
-            bottom: (bounds.bottom() * scale).round() as i32,
+            left,
+            top,
+            right,
+            bottom,
             scale,
+            viewport: [left, top, right, bottom],
         }
     }
 }
@@ -329,6 +358,7 @@ struct Request {
     id: NodeId,
     source: Source,
     options: Rc<WebOptions>,
+    #[cfg(not(target_os = "android"))]
     configure: Option<Configure>,
     #[cfg(target_os = "linux")]
     link: linux::Link,
@@ -348,7 +378,7 @@ impl Request {
     }
 }
 
-/// Snapshot everything before calling Wry. Native dispatch may pump a
+/// Snapshot everything before calling a browser. Native dispatch may pump a
 /// platform message loop and must never share a borrow of the mounted tree.
 fn requests(app: &App) -> Vec<Request> {
     let mut tree = app.tree.borrow_mut();
@@ -365,7 +395,10 @@ fn requests(app: &App) -> Vec<Request> {
         let Some(mount) = n.webview.as_mut() else {
             continue;
         };
-        let b = Bounds::new(n.bounds, app.scale());
+        let mut b = Bounds::new(n.bounds, app.scale());
+        let viewport = Bounds::new(n.viewport, app.scale());
+        let complete = b == viewport;
+        b.viewport = viewport.viewport;
         let visible = n.effective_enabled
             && n.effective_opacity == 1.
             && !n.viewport.is_empty()
@@ -376,7 +409,7 @@ fn requests(app: &App) -> Vec<Request> {
             && n.world.a > 0.
             && n.world.d > 0.
             && n.clips.iter().all(|shape| {
-                let r = n.bounds;
+                let r = n.viewport;
                 let right = r.right().next_down();
                 let bottom = r.bottom().next_down();
                 [
@@ -388,12 +421,15 @@ fn requests(app: &App) -> Vec<Request> {
                 .into_iter()
                 .all(|p| shape.contains(p))
             })
-            && b == Bounds::new(n.viewport, app.scale())
+            && viewport.right > viewport.left
+            && viewport.bottom > viewport.top
+            && (complete || cfg!(target_os = "android"))
             && tree.order[first..].contains(&id);
         result.push(Request {
             id,
             source: mount.source.clone(),
             options: mount.options.clone(),
+            #[cfg(not(target_os = "android"))]
             configure: mount.configure.clone(),
             scale: app.scale(),
             listeners: mount.listeners.clone(),
@@ -432,12 +468,40 @@ fn navigable(url: &str) -> bool {
 #[derive(Default)]
 pub struct WebViews {
     pages: HashMap<NodeId, Page>,
+    #[cfg(target_os = "android")]
+    activity: Option<winit::platform::android::activity::AndroidApp>,
     failed: HashMap<NodeId, Source>,
 }
 
 impl WebViews {
+    /// Bind the live NativeActivity before syncing. The built-in host does this
+    /// at surface creation. Pages close before the activity is replaced.
+    #[cfg(target_os = "android")]
+    pub fn set_activity(&mut self, activity: &winit::platform::android::activity::AndroidApp) {
+        if self.activity.as_ref() != Some(activity) {
+            self.clear();
+            self.activity = Some(activity.clone());
+        }
+    }
+    /// Pause the pages when releasing the Android surface. Resume them
+    /// when the same Activity has a new drawing surface.
+    #[cfg(target_os = "android")]
+    pub fn pause(&mut self, paused: bool) -> Result<(), String> {
+        for page in self.pages.values_mut() {
+            page.pause(paused)?;
+        }
+        Ok(())
+    }
+    /// A JNI global reference to the Android peer for a mounted page.
+    /// Its Java methods enqueue work on the Activity's main thread.
+    #[cfg(target_os = "android")]
+    pub fn android_peer(&self, id: NodeId) -> Option<&jni::objects::GlobalRef> {
+        self.pages.get(&id).map(|p| &p.peer)
+    }
+
     /// A mounted browser borrowed on its owning UI thread. The reference
     /// expires at the next synchronization or when the window closes.
+    #[cfg(not(target_os = "android"))]
     pub fn engine(&self, id: NodeId) -> Option<&wry::WebView> {
         self.pages.get(&id).map(|p| &p.engine)
     }
@@ -495,7 +559,20 @@ impl WebViews {
                     req.fail_commands("The web view has not opened");
                     return Ok(());
                 };
-                entry.insert(Page::open(window, bounds, req)?)
+                #[cfg(target_os = "android")]
+                let page = {
+                    let _ = window;
+                    Page::open(
+                        self.activity
+                            .as_ref()
+                            .ok_or("An Android activity is required")?,
+                        bounds,
+                        req,
+                    )?
+                };
+                #[cfg(not(target_os = "android"))]
+                let page = Page::open(window, bounds, req)?;
+                entry.insert(page)
             }
         };
         if req.bounds.is_none() {
@@ -600,7 +677,12 @@ mod tests {
         });
         app.resize(Size::new(100., 80.), 2.);
         app.flush();
-        assert!(requests(&app)[0].bounds.is_none());
+        let cropped = requests(&app)[0].bounds;
+        if cfg!(target_os = "android") {
+            assert_eq!(cropped.unwrap().viewport, [41, 13, 200, 130]);
+        } else {
+            assert!(cropped.is_none());
+        }
     }
 
     #[test]

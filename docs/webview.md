@@ -102,7 +102,7 @@ that popup. Hide the page explicitly while custom overlays cover it.
 | Windows | WebView2, requires the WebView2 Runtime |
 | Linux X11 | WebKitGTK 4.1 with GTK 3. On Debian or Ubuntu install `libwebkit2gtk-4.1-dev` to build. |
 | Linux Wayland | WebKitGTK 4.1, composited inside the scene. Uses the same build packages as X11. |
-| Android | The NativeActivity host cannot embed a Wry child view. |
+| Android | System WebView in a child window. Add the [Android companion](android.md) to the host. |
 | Remote Web | The native overlay is local to the window and is absent from the remote scene. |
 
 On Wayland, or on X11 with `WebOptions::composited`, the host draws
@@ -113,6 +113,11 @@ snapshot in flight and forwards pointer, scroll and keyboard events to
 the web view. The input method uses the parent window and the browser's
 caret position. The native overlay restrictions above apply to X11's
 default mode.
+
+On Android the panel supports rectangular clipping. The document keeps
+its size and scroll position as the visible portion changes. Hiding it
+releases keyboard focus. An Activity with a replacement rendering surface
+keeps its pages. A new Activity starts with new engines.
 
 A custom native host owns one `WebViews` per window. Call
 `sync(&window, &app)` after painting and `clear()` before destroying the

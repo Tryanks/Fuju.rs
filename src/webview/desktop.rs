@@ -65,7 +65,8 @@ pub(super) struct Page {
 
 impl Page {
     pub(super) fn open(window: &Window, bounds: Bounds, req: &Request) -> Result<Self, String> {
-        prepare(window)?;
+        #[cfg(target_os = "linux")]
+        super::linux::prepare(window)?;
         let source = &req.source;
         let events = &req.listeners;
         let ready = Arc::new(AtomicBool::new(false));
@@ -204,25 +205,10 @@ impl Page {
                     })
             }
             Command::Message { target, text } => {
-                let js = format!(
-                    "window.postMessage({}, {})",
-                    serde_json::Value::String(text.clone()),
-                    serde_json::Value::String(target.clone())
-                );
+                let js = message(target, text);
                 self.engine.evaluate_script(&js)
             }
         }
         .map_err(|e| e.to_string())
     }
-}
-
-#[cfg(target_os = "linux")]
-use super::linux::prepare;
-
-#[cfg(not(target_os = "linux"))]
-fn prepare(_: &Window) -> Result<(), String> {
-    if cfg!(target_os = "android") {
-        return Err("NativeActivity cannot host a Wry child web view".into());
-    }
-    Ok(())
 }

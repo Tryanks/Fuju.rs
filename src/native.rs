@@ -13,7 +13,7 @@ use winit::{
     window::{Window, WindowId},
 };
 #[cfg(target_os = "android")]
-mod android;
+pub(crate) mod android;
 mod environment;
 mod images;
 pub use images::decode_image;
@@ -35,9 +35,13 @@ pub struct WindowSpec {
     pub app: App,
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fonts: Fonts,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub backend: crate::gpu::GpuBackend,
     pub title: String,
     pub attributes: winit::window::WindowAttributes,
     hook: Option<host::Hook>,
+    #[cfg(all(target_os = "android", feature = "webview"))]
+    paused_pages: Option<webview::WebViews>,
 }
 impl WindowSpec {
     pub fn new(title: impl Into<String>, build: impl FnOnce(&mut Ui)) -> Self {
@@ -57,8 +61,12 @@ impl WindowSpec {
             app,
             #[cfg(any(target_os = "linux", target_os = "android"))]
             fonts,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            backend: Default::default(),
             title: title.into(),
             hook: None,
+            #[cfg(all(target_os = "android", feature = "webview"))]
+            paused_pages: None,
             attributes: Window::default_attributes().with_inner_size(LogicalSize::new(900., 640.)),
         }
     }
@@ -192,7 +200,7 @@ impl Surface {
             unsafe { Renderer::new(handle) }?
         };
         #[cfg(any(target_os = "linux", target_os = "android"))]
-        let renderer = Renderer::with_fonts(window.clone(), spec.fonts.clone())?;
+        let renderer = Renderer::with_backend(window.clone(), spec.fonts.clone(), spec.backend)?;
         let visible = spec.attributes.visible;
         let mut surface = Self {
             live: Arc::new(()),
@@ -212,6 +220,15 @@ impl Surface {
             spec,
             ime: None,
         };
+        #[cfg(all(target_os = "android", feature = "webview"))]
+        {
+            use winit::platform::android::ActiveEventLoopExtAndroid;
+            if let Some(pages) = surface.spec.paused_pages.take() {
+                surface.webviews = pages;
+            }
+            surface.webviews.set_activity(events.android_app());
+            surface.webviews.pause(false)?;
+        }
         surface.update_window();
         surface.window.set_visible(visible);
         surface.preferences();
@@ -545,7 +562,10 @@ impl ApplicationHandler<HostEvent> for Host {
                 #[cfg(feature = "webview")]
                 let mut s = s;
                 #[cfg(feature = "webview")]
-                s.webviews.clear();
+                {
+                    s.webviews.pause(true)?;
+                    s.spec.paused_pages = Some(s.webviews);
+                }
                 host.pending.push_back(s.spec);
             }
             Ok(())
