@@ -44,3 +44,9 @@ jobs:
       - run: rustup target add --toolchain stable aarch64-apple-ios aarch64-linux-android
       - run: cargo +stable check --locked --target aarch64-apple-ios --features webview
       - run: cargo +stable check --locked --target aarch64-linux-android
+      - run: cargo +stable doc --locked --no-deps --target aarch64-apple-ios --features webview
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo +stable doc --locked --no-deps --target aarch64-linux-android
+        env:
+          RUSTDOCFLAGS: -D warnings

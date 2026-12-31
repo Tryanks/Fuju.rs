@@ -1,4 +1,5 @@
-//! Event-loop host. Use [run] for a single window or [run_windows] for several.
+//! Event-loop host. Use `run` for a single window, `run_windows` for several,
+//! or `run_android` with a NativeActivity. Use [launch] for a custom event loop.
 use crate::*;
 use accesskit_winit::{Adapter, Event as Access, WindowEvent as AccessEvent};
 use std::sync::Arc;
