@@ -201,7 +201,14 @@ impl App {
         }
         changed
     }
+    /// Paint a primary frame and acknowledge the window's redraw request.
     pub fn paint(&mut self, target: &mut dyn PaintTarget) {
+        self.paint_snapshot(target);
+        self.tree.borrow_mut().changed = std::mem::take(&mut self.retry_layout);
+    }
+    /// Visit the current frame without acknowledging a pending window redraw.
+    /// This does not advance animation time or deliver frame callbacks.
+    pub fn paint_snapshot(&mut self, target: &mut dyn PaintTarget) {
         self.flush();
         let mut t = self.tree.borrow_mut();
         let tree = &mut *t;
@@ -264,8 +271,14 @@ impl App {
             }
         }
         target.end();
-        tree.changed = std::mem::take(&mut self.retry_layout);
     }
+    /// Return a secondary frame for capture or inspection.
+    pub fn snapshot(&mut self) -> Scene {
+        let mut scene = Scene::default();
+        self.paint_snapshot(&mut scene);
+        scene
+    }
+    /// Produce a primary frame, consuming the pending redraw.
     pub fn scene(&mut self) -> Scene {
         let mut scene = Scene::default();
         self.paint(&mut scene);

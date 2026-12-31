@@ -7,7 +7,7 @@ pub use text::Fonts;
 use self::{bridge::*, text::Shaper};
 use crate::{
     Color, Draw, Image, Paint, Point, Rect, Scene, Size,
-    instances::{Instances, atlas::*, rgba},
+    instances::{Instances, atlas::*, rgba, straight},
 };
 use raw_window_handle::RawWindowHandle;
 use std::{
@@ -48,21 +48,6 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, String> {
         std::slice::from_raw_parts(bmp.pixels, bmp.width as usize * bmp.height as usize * 4)
     };
     straight(bmp.width, bmp.height, pixels.to_vec(), false)
-}
-
-fn straight(w: u32, h: u32, mut pixels: Vec<u8>, bgra: bool) -> Result<Image, String> {
-    for p in pixels.as_chunks_mut::<4>().0 {
-        if bgra {
-            p.swap(0, 2)
-        }
-        let a = u32::from(p[3]);
-        if a > 0 && a < 255 {
-            for v in &mut p[..3] {
-                *v = ((u32::from(*v) * 255 + a / 2) / a).min(255) as u8;
-            }
-        }
-    }
-    Image::rgba(w, h, pixels)
 }
 
 /// A thread-bound renderer with its own Metal command queue and glyph atlas.
@@ -147,15 +132,7 @@ impl Renderer {
         scale: f32,
         readback: bool,
     ) -> Result<(u32, u32, Vec<u8>), String> {
-        let width = (size.width * scale).round() as u32;
-        let height = (size.height * scale).round() as u32;
-        if scale <= 0.
-            || !(1..=16384).contains(&width)
-            || !(1..=16384).contains(&height)
-            || readback && width * height > 64 * 1024 * 1024
-        {
-            return Err("Invalid Metal target dimensions".into());
-        }
+        let (width, height) = crate::instances::dimensions(size, scale, readback)?;
         if self.shaper.full() {
             self.set_fonts(self.shaper.fonts.clone());
         }

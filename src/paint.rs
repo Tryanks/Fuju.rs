@@ -422,6 +422,30 @@ pub struct Scene {
     pub items: Vec<Draw>,
     pub clear: Color,
 }
+impl Scene {
+    /// Clip a snapshot in window coordinates and translate its drawing into
+    /// the local coordinates of the region. Use the region size to render it.
+    pub fn crop(mut self, area: Rect) -> Self {
+        let offset = Point::ZERO - area.origin();
+        let shift = Affine::translate(offset.x, offset.y);
+        self.items.retain_mut(|item| {
+            let clip = item.clip.intersection(area);
+            if clip.is_empty() {
+                return false;
+            }
+            item.clip = clip.offset(offset);
+            if offset != Point::ZERO {
+                item.origin = item.origin + offset;
+                item.transform = shift * item.transform;
+                for shape in Arc::make_mut(&mut item.clips) {
+                    shape.transform = shift * shape.transform;
+                }
+            }
+            true
+        });
+        self
+    }
+}
 impl PaintTarget for Scene {
     fn begin(&mut self, clear: Color) {
         self.clear = clear;

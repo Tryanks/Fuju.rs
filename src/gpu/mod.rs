@@ -2,6 +2,7 @@
 //! arrays and use the WGSL scene shaders from Fuju. Each surface image receives
 //! a complete frame, with no assumptions about the order of image acquisition.
 mod data;
+mod readback;
 mod textures;
 
 use crate::{
@@ -31,7 +32,7 @@ pub enum GpuBackend {
 
 /// A window surface and the resources tied to its rendering device.
 pub struct Renderer {
-    window: Arc<Window>,
+    window: Option<Arc<Window>>,
     state: Option<State>,
     backend: GpuBackend,
     fonts: crate::PortableFonts,
@@ -49,7 +50,25 @@ impl Renderer {
         fonts: crate::PortableFonts,
         backend: GpuBackend,
     ) -> Result<Self, String> {
-        let state = Some(State::open(&window, fonts.clone(), backend)?);
+        Self::create(Some(window), fonts, backend)
+    }
+
+    /// A device for rendering images without an event loop or surface.
+    pub fn offscreen() -> Result<Self, String> {
+        Self::offscreen_with_backend(GpuBackend::Auto)
+    }
+
+    /// Choose the same backend for headless rendering as for a window.
+    pub fn offscreen_with_backend(backend: GpuBackend) -> Result<Self, String> {
+        Self::create(None, crate::PortableFonts::default(), backend)
+    }
+
+    fn create(
+        window: Option<Arc<Window>>,
+        fonts: crate::PortableFonts,
+        backend: GpuBackend,
+    ) -> Result<Self, String> {
+        let state = Some(State::open(window.as_ref(), fonts.clone(), backend)?);
         Ok(Self {
             window,
             state,
@@ -64,6 +83,35 @@ impl Renderer {
             state.painter.textures.set_fonts(fonts.clone());
         }
         self.fonts = fonts;
+    }
+
+    fn ensure_device(&mut self) -> Result<(), String> {
+        if self
+            .state
+            .as_ref()
+            .is_none_or(|s| s.lost.load(Ordering::Acquire))
+        {
+            self.state = None;
+            self.state = Some(State::open(
+                self.window.as_ref(),
+                self.fonts.clone(),
+                self.backend,
+            )?);
+        }
+        Ok(())
+    }
+
+    /// Render to a separate texture and return straight RGBA without presenting.
+    /// The calling thread waits for the GPU copy.
+    pub fn render_pixels(
+        &mut self,
+        scene: &Scene,
+        size: Size,
+        scale: f32,
+    ) -> Result<crate::Image, String> {
+        self.ensure_device()?;
+        let state = self.state.as_mut().unwrap();
+        state.painter.pixels(scene, size, scale, state.format)
     }
 
     /// Render in logical pixels. A detached, minimized or occluded window can
@@ -82,36 +130,29 @@ impl Renderer {
             return Ok(());
         }
         for _ in 0..2 {
-            if self
-                .state
-                .as_ref()
-                .is_none_or(|s| s.lost.load(Ordering::Acquire))
-            {
-                self.state = None;
-                self.state = Some(State::open(&self.window, self.fonts.clone(), self.backend)?);
-            }
+            self.ensure_device()?;
             let state = self.state.as_mut().unwrap();
-            if !state.configured || state.config.width != w || state.config.height != h {
+            let window = self.window.as_ref().ok_or("No window to present to")?;
+            let port = state.presentation.as_mut().unwrap();
+            if !port.configured || port.config.width != w || port.config.height != h {
                 let max = state.painter.device.limits().max_texture_dimension_2d;
                 if w > max || h > max {
                     return Err(format!("Surface {w} × {h} exceeds device limit {max}"));
                 }
-                state.config.width = w;
-                state.config.height = h;
-                state
-                    .surface
-                    .configure(&state.painter.device, &state.config);
-                state.configured = true;
+                port.config.width = w;
+                port.config.height = h;
+                port.surface.configure(&state.painter.device, &port.config);
+                port.configured = true;
             }
             use CurrentSurfaceTexture as Frame;
-            let frame = match state.surface.get_current_texture() {
+            let frame = match port.surface.get_current_texture() {
                 Frame::Success(frame) => frame,
                 Frame::Suboptimal(frame) => {
-                    state.configured = false;
+                    port.configured = false;
                     frame
                 }
                 Frame::Outdated => {
-                    state.configured = false;
+                    port.configured = false;
                     continue;
                 }
                 Frame::Lost => {
@@ -119,7 +160,7 @@ impl Renderer {
                     continue;
                 }
                 Frame::Timeout => {
-                    self.window.request_redraw();
+                    window.request_redraw();
                     return Ok(());
                 }
                 Frame::Occluded => return Ok(()),
@@ -130,11 +171,13 @@ impl Renderer {
                 ..Default::default()
             });
             state.painter.paint(scene, size, scale, &view)?;
-            self.window.pre_present_notify();
+            window.pre_present_notify();
             state.painter.queue.present(frame);
             return Ok(());
         }
-        self.window.request_redraw();
+        if let Some(window) = &self.window {
+            window.request_redraw()
+        }
         Ok(())
     }
 }
@@ -142,10 +185,14 @@ impl Renderer {
 #[cfg(test)]
 mod tests;
 
-struct State {
+struct Presentation {
     surface: Surface<'static>,
     config: SurfaceConfiguration,
     configured: bool,
+}
+
+struct State {
+    presentation: Option<Presentation>,
     format: TextureFormat,
     lost: Arc<AtomicBool>,
     painter: Painter,
@@ -175,7 +222,7 @@ fn required_limits(adapter: &Adapter, storage: bool) -> Limits {
 
 impl State {
     fn open(
-        window: &Arc<Window>,
+        window: Option<&Arc<Window>>,
         fonts: crate::PortableFonts,
         preference: GpuBackend,
     ) -> Result<Self, String> {
@@ -196,19 +243,23 @@ impl State {
         }
     }
     fn open_backend(
-        window: &Arc<Window>,
+        window: Option<&Arc<Window>>,
         fonts: crate::PortableFonts,
         backends: Backends,
         automatic: bool,
     ) -> Result<Self, String> {
-        let mut desc = InstanceDescriptor::new_with_display_handle(Box::new(window.clone()));
+        let mut desc = match window {
+            Some(w) => InstanceDescriptor::new_with_display_handle(Box::new(w.clone())),
+            None => InstanceDescriptor::new_without_display_handle(),
+        };
         desc.backends = backends;
         let instance = Instance::new(desc);
-        let surface = instance
-            .create_surface(window.clone())
+        let surface = window
+            .map(|w| instance.create_surface(w.clone()))
+            .transpose()
             .map_err(|e| e.to_string())?;
         let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
-            compatible_surface: Some(&surface),
+            compatible_surface: surface.as_ref(),
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
@@ -223,28 +274,40 @@ impl State {
                 return Err("Android SwiftShader over gfxstream requires GLES".into());
             }
         }
-        let mut config = surface
-            .get_default_config(&adapter, 1, 1)
-            .ok_or("No compatible surface format")?;
-        // Fuju blends premultiplied values in the sRGB transfer curve. Never
-        // apply a second transfer function on the way to the window.
-        let caps = surface.get_capabilities(&adapter);
-        let flags = adapter.get_downlevel_capabilities().flags;
-        if let Some(format) = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| matches!(f, TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm))
-        {
-            config.format = format;
-        }
-        let format = config.format.remove_srgb_suffix();
-        if format != config.format {
-            if !flags.contains(DownlevelFlags::SURFACE_VIEW_FORMATS) {
-                return Err("Surface has no linear color view".into());
+        let (presentation, format) = if let Some(surface) = surface {
+            let mut config = surface
+                .get_default_config(&adapter, 1, 1)
+                .ok_or("No compatible surface format")?;
+            // Fuju blends premultiplied values in the sRGB transfer curve. Never
+            // apply a second transfer function on the way to the window.
+            let caps = surface.get_capabilities(&adapter);
+            let flags = adapter.get_downlevel_capabilities().flags;
+            if let Some(format) = caps
+                .formats
+                .iter()
+                .copied()
+                .find(|f| matches!(f, TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm))
+            {
+                config.format = format;
             }
-            config.view_formats.push(format);
-        }
+            let format = config.format.remove_srgb_suffix();
+            if format != config.format {
+                if !flags.contains(DownlevelFlags::SURFACE_VIEW_FORMATS) {
+                    return Err("Surface has no linear color view".into());
+                }
+                config.view_formats.push(format);
+            }
+            (
+                Some(Presentation {
+                    surface,
+                    config,
+                    configured: false,
+                }),
+                format,
+            )
+        } else {
+            (None, TextureFormat::Rgba8Unorm)
+        };
         let storage = supports_storage(&adapter);
         let limits = required_limits(&adapter, storage);
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
@@ -255,7 +318,7 @@ impl State {
         .map_err(|e| e.to_string())?;
         let lost = Arc::new(AtomicBool::new(false));
         let signal = lost.clone();
-        let weak = Arc::downgrade(window);
+        let weak = window.map(Arc::downgrade).unwrap_or_default();
         device.set_device_lost_callback(move |_, _| {
             signal.store(true, Ordering::Release);
             if let Some(w) = weak.upgrade() {
@@ -264,10 +327,8 @@ impl State {
         });
         let painter = Painter::new(device, queue, format, storage, fonts)?;
         Ok(Self {
-            surface,
-            config,
+            presentation,
             format,
-            configured: false,
             painter,
             lost,
         })

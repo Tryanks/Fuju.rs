@@ -130,13 +130,49 @@ shaped runs and packs glyphs into monochrome and color atlas pages. The
 glyph key includes the fallback face, glyph, raster scale and a quarter-pixel
 offset on each axis. The wgpu renderer caches rasterized text runs.
 
+## Capture and offscreen drawing
+
+In a native event hook or a `WindowHandle::native` callback, call
+`WindowContext::capture()` for the full client area or
+`capture_region(rect)` for the intersection with a logical window rectangle.
+The result is an `Image` at the window's current scale. Decorations, keyboards
+and native child surfaces are separate. To include the contents of a WebView,
+request its own [capture](webview.md).
+
+A headless export uses the same fonts, shaders and device selection as a window.
+No event loop or display surface is necessary. The host still needs a compatible
+graphics driver.
+
+```rust
+use fuju::{native::WindowSpec, prelude::*};
+
+fn export() -> Result<Image, String> {
+    let mut page = WindowSpec::new("Export", |ui| {
+        ui.text("Dispatch note").padding(12.);
+    });
+    let size = Size::new(320., 180.);
+    page.app.resize(size, 2.);
+    let mut renderer = page.offscreen_renderer()?;
+    renderer.render_pixels(&page.app.snapshot(), size, 2.)
+}
+```
+
+`App::snapshot` flushes pending layout and returns a scene without consuming
+a window's redraw. Use `scene.crop(rect)` with `rect.size()` to render a
+region. `paint_snapshot` visits a custom target with the same scheduling
+rules. Reserve `scene` and `paint` for the primary host.
+
+Readback blocks until the GPU finishes the copy. Reuse the renderer for
+several captures. Use tiles for large exports. Each image must fit the
+device's texture and transfer limits, 16,384 pixels on either axis and
+67,108,864 pixels in total. An empty output is an error.
+
 ## Frame lifetime
 
 - Metal attaches a sublayer to the view. A semaphore protects each of three
   submission slots until the GPU finishes. The encoder compares blocks with
   the actual bytes in the chosen slot and copies only changed blocks. Atlas
-  uploads go through a blit before drawing. `apple::Renderer::offscreen`
-  and `render_pixels` support a synchronous readback without opening a window.
+  uploads go through a blit before drawing.
 - Direct3D uses a two-buffer flip-discard swap chain. It keeps a CPU copy
   of each structured buffer and uploads the range between the first and last
   changed records. A per-instance index stream accounts for the batch's

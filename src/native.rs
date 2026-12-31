@@ -24,11 +24,11 @@ pub use images::decode_image;
 mod accessibility;
 mod clipboard;
 #[cfg(target_vendor = "apple")]
-use crate::apple::{Fonts, Renderer};
+pub use crate::apple::{Fonts, Renderer};
 #[cfg(target_os = "windows")]
-use crate::win::{Fonts, Renderer};
+pub use crate::win::{Fonts, Renderer};
 #[cfg(any(target_os = "android", target_os = "linux"))]
-use crate::{PortableFonts as Fonts, gpu::Renderer};
+pub use crate::{PortableFonts as Fonts, gpu::Renderer};
 pub use clipboard::Clipboard;
 #[cfg(target_os = "android")]
 pub use clipboard::ClipboardDocument;
@@ -59,6 +59,17 @@ fn load_faces(faces: &[Typeface]) -> Result<Fonts, String> {
     }
 }
 impl WindowSpec {
+    /// Create an independent target with the same font inventory and GPU
+    /// preference as this window. No native window or event loop is needed.
+    pub fn offscreen_renderer(&self) -> Result<Renderer, String> {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let mut renderer = Renderer::offscreen_with_backend(self.backend)?;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let mut renderer = Renderer::offscreen()?;
+        renderer.set_fonts(self.fonts.clone());
+        Ok(renderer)
+    }
+
     /// Use the same application fonts for layout and painting, without installing
     /// them for other windows or applications.
     pub fn with_fonts(mut self, faces: &[Typeface]) -> Result<Self, String> {
