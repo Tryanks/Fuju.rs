@@ -6,7 +6,10 @@ use std::ops::Range;
 mod engine;
 pub use engine::LayoutChildren;
 pub(crate) use engine::LayoutNode;
+mod drag;
 mod gestures;
+pub(crate) use drag::DragSource;
+pub use drag::{DragData, DragPhase};
 mod layout;
 mod route;
 
@@ -22,6 +25,7 @@ pub struct App {
     hover: Option<NodeId>,
     pressed: Option<NodeId>,
     pointer: gestures::Pointers,
+    drag: drag::DragState,
     hover_path: Vec<NodeId>,
     clipboard: Option<String>,
     transfer: Option<(NodeId, edit::Transfer)>,
@@ -53,6 +57,7 @@ impl App {
             hover: None,
             pressed: None,
             pointer: Default::default(),
+            drag: Default::default(),
             hover_path: vec![],
             clipboard: None,
             transfer: None,

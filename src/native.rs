@@ -362,7 +362,21 @@ impl Surface {
                 self.after_input();
                 return Ok(());
             }
-            WindowEvent::DroppedFile(file) => Event::Files(vec![file]),
+            WindowEvent::HoveredFile(file) => {
+                app.drag_external(DragData::new(vec![file]), position);
+                self.after_input();
+                return Ok(());
+            }
+            WindowEvent::HoveredFileCancelled => {
+                app.cancel_drag();
+                self.after_input();
+                return Ok(());
+            }
+            WindowEvent::DroppedFile(file) => {
+                app.drop_files(vec![file], position);
+                self.after_input();
+                return Ok(());
+            }
             WindowEvent::Focused(value) => Event::WindowFocus(value),
             _ => return Ok(()),
         };

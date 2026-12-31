@@ -115,3 +115,43 @@ fn a_window_handler_can_address_a_focus_scope_without_stealing_focus() {
     app.event(key("Tab"));
     assert_eq!(app.focused(), app.find("one"));
 }
+
+#[test]
+fn a_drag_survives_unmounting_its_source_and_drops_in_target_coordinates() {
+    let mut app = App::new(|ui| {
+        let source = ui.state(true);
+        let result = ui.state(String::new());
+        ui.show(source, move |ui| {
+            ui.text("source")
+                .size(50., 40.)
+                .test_id("source")
+                .drag_source(move |cx, _| {
+                    source.set(cx, false);
+                    Some(42usize)
+                })
+                .on_activate(|_| panic!("drag activated the source"));
+        });
+        ui.text(result)
+            .position(Point::new(75.5, 12.))
+            .size(80., 36.)
+            .on_drop(move |cx, value: &usize, p| result.set(cx, format!("{value} at {}", p.x)));
+    });
+    let button = Button::Primary;
+    let modifiers = Modifiers::default();
+    app.event(Event::PointerDown {
+        position: Point::new(10., 15.),
+        button,
+        modifiers,
+    });
+    let position = Point::new(85., 20.);
+    app.event(Event::PointerMove(position));
+    assert!(app.find("source").is_none());
+    assert_eq!(app.drag_data().unwrap().get::<usize>(), Some(&42));
+    app.event(Event::PointerUp {
+        position,
+        button,
+        modifiers,
+    });
+    assert!(app.drag_data().is_none());
+    assert!(app.semantics().iter().any(|n| n.name == "42 at 9.5"));
+}

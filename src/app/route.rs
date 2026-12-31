@@ -23,6 +23,15 @@ impl Event {
                 modifiers,
             },
             Self::PointerMove(p) => Self::PointerMove(map(p)),
+            Self::Drag {
+                phase,
+                position,
+                ref data,
+            } => Self::Drag {
+                phase,
+                position: map(position),
+                data: data.clone(),
+            },
             Self::Touch {
                 id,
                 phase,
@@ -72,6 +81,7 @@ impl App {
         if common == current.len() && common == self.focus_stack.len() {
             return false;
         }
+        self.finish_drag(None);
         self.cancel_press();
         self.set_hover(None);
         let mut next = self.focus;
@@ -540,12 +550,14 @@ impl App {
                 return false;
             }
             Event::PointerCancel => {
+                self.finish_drag(None);
                 self.cancel_press();
                 return true;
             }
             Event::WindowFocus(value) => {
                 self.window_focused = *value;
                 if !value {
+                    self.finish_drag(None);
                     self.cancel_contacts();
                     self.set_hover(None);
                     self.cancel_press()
@@ -562,6 +574,12 @@ impl App {
         };
         let path = self.path(target);
         match &event {
+            Event::Key {
+                key, down: true, ..
+            } if key == "Escape" && self.drag_data().is_some() => {
+                self.finish_drag(None);
+                true
+            }
             Event::Scroll { delta, .. } => {
                 self.pointer.scroll_target = self.scroll_target(&path, *delta, false);
                 self.route(&path, &event)
@@ -571,7 +589,9 @@ impl App {
                 button: Button::Primary,
                 ..
             } => {
+                self.finish_drag(None);
                 self.cancel_press();
+                self.prepare_drag(&path, self.pointer_position());
                 let focus = path
                     .iter()
                     .copied()
@@ -599,13 +619,25 @@ impl App {
                 }
                 handled
             }
-            Event::PointerMove(_) if self.pressed.is_some() => {
-                self.route(&self.path(self.pressed), &event)
+            Event::PointerMove(p) if self.drag_data().is_some() || self.pressed.is_some() => {
+                if self.drag_data().is_some()
+                    || (self.pointer.kind == PointerKind::Mouse && self.start_drag(*p, false))
+                {
+                    self.drag_move(*p);
+                    true
+                } else {
+                    self.route(&self.path(self.pressed), &event)
+                }
             }
             Event::PointerUp {
                 button: Button::Primary,
                 ..
             } => {
+                self.drag.candidate = None;
+                if self.drag_data().is_some() {
+                    self.finish_drag(Some(self.pointer_position()));
+                    return true;
+                }
                 let Some(id) = self.pressed.take() else {
                     return self.route(&path, &event);
                 };

@@ -71,6 +71,14 @@ pub enum Event {
     Paste(String),
     Copy,
     Cut,
+    Drag {
+        phase: crate::DragPhase,
+        position: Point,
+        data: crate::DragData,
+    },
+    DragFinished {
+        accepted: bool,
+    },
     Files(Vec<std::path::PathBuf>),
     WindowFocus(bool),
     Focus(bool),

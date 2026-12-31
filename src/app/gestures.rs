@@ -92,6 +92,9 @@ impl App {
         &mut self.pointer.settings
     }
     pub fn cursor(&self) -> Cursor {
+        if self.drag_data().is_some() {
+            return Cursor::Grabbing;
+        }
         let tree = self.tree.borrow();
         self.path(self.pressed.or(self.hover))
             .into_iter()
@@ -393,6 +396,22 @@ impl App {
             self.flush();
             return result;
         }
+        if self.drag_data().is_some() {
+            match phase {
+                Touch::Start | Touch::Move => {
+                    self.drag_move(position);
+                    self.pointer.primary = Some(primary);
+                }
+                Touch::Cancel => {
+                    self.finish_drag(None);
+                }
+                Touch::End => {
+                    self.finish_drag(Some(position));
+                }
+            }
+            self.flush();
+            return true;
+        }
         let target = primary
             .target
             .filter(|&n| self.in_scope(n) && self.available(n));
@@ -446,7 +465,10 @@ impl App {
                 primary.at = at;
                 self.pointer.primary = Some(primary);
             }
-            Touch::Cancel => self.cancel_press(),
+            Touch::Cancel => {
+                self.finish_drag(None);
+                self.cancel_press()
+            }
             Touch::End => {
                 if let Some(node) = primary.scroller {
                     if !primary.claimed
@@ -500,7 +522,8 @@ impl App {
         if let Some(node) = target
             && self.in_scope(node)
             && self.available(node)
-            && self.route(&self.path(Some(node)), &Event::LongPress { position })
+            && (self.route(&self.path(Some(node)), &Event::LongPress { position })
+                || self.start_drag(position, true))
         {
             self.cancel_press();
             if let Some(c) = self.pointer.primary.as_mut() {

@@ -32,6 +32,14 @@ Positive `tab_index` values precede ordinary tab stops, in ascending order. Nega
 
 Use `on_shortcut` for key combinations. Register handlers on `ui.root()` during window construction for events that also apply without a focused child. `Target::action` queues a typed action starting at a particular node without changing keyboard focus. For a menu command, register `on_action::<MyAction>` and send a value through `App::action`. It visits handlers on the focused path until one consumes it. Pointer, keyboard and menu handlers can call the same model methods.
 
+### Drag and drop
+
+Use `drag_source` to turn a press into a typed drag after movement, or after a touch and hold. The callback returns the value to carry, or `None` to decline. A drag owns that value until release or cancellation, even when the source row scrolls out of a lazy list. A target's `on_drop` receives a borrowed value and the drop point in local coordinates. Return false to pass the drop to an ancestor. Observe `Event::Drag` to draw feedback during enter, over and leave. A mounted source receives `DragFinished` with the result. Escape cancels a drag before it can dismiss a dialog.
+
+A host can use `App::drag_external`, `drop_external` and `cancel_drag` for payloads supplied by the platform. File paths on desktop use `Vec<PathBuf>`. The window receives each group reported by its host. The winit adapter reports one path at a time.
+
+### Popups
+
 A popup owns an independent focus scope. Call `ui.popup(open, Some(anchor), build)` to align it to the anchor or pass `None` for a centered dialog. The popup keeps its logical parent's font and color and is arranged against the window. It flips above the anchor if needed. The first focusable descendant receives focus. Escape or an outside press closes the popup. Closing restores the previous focus if that element still exists.
 
 ## Text
