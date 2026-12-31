@@ -205,8 +205,10 @@ pub(crate) struct Node {
     pub font: Option<Font>,
     pub inherited_font: Font,
     pub inherited_color: Color,
-    pub wrap: bool,
-    pub text_layout: TextLayout,
+    pub text_options: TextOptions,
+    pub spans: Vec<TextSpan>,
+    pub text_layout: Rc<TextLayout>,
+    pub text_geometry: Option<State<Option<TextGeometry>>>,
     pub text_width: f32,
     pub editor: Option<Editor>,
     pub value: Option<State<String>>,
@@ -233,6 +235,7 @@ pub struct Interaction {
     pub focus_visible: bool,
 }
 pub(crate) struct Tree {
+    empty_text: Rc<TextLayout>,
     pub requests: State<Vec<Request>>,
     pub nodes: SlotMap<NodeId, Node>,
     pub root: NodeId,
@@ -246,6 +249,7 @@ pub(crate) struct Tree {
 impl Tree {
     pub fn new(scope: ScopeId, requests: State<Vec<Request>>) -> TreeRef {
         let mut tree = Tree {
+            empty_text: Rc::default(),
             requests,
             nodes: SlotMap::with_key(),
             root: NodeId::default(),
@@ -323,8 +327,10 @@ impl Tree {
             font: None,
             inherited_font: Font::default(),
             inherited_color: Color::BLACK,
-            wrap: false,
-            text_layout: TextLayout::default(),
+            text_options: TextOptions::default(),
+            spans: Vec::new(),
+            text_layout: self.empty_text.clone(),
+            text_geometry: None,
             text_width: f32::NAN,
             editor: None,
             value: None,
@@ -773,9 +779,37 @@ impl View<'_> {
             n.font.get_or_insert_default().size = v.max(0.1)
         })
     }
+    /// Apply styles to ranges of the text in UTF-8 bytes.
+    pub fn spans(self, spans: impl Input<Vec<TextSpan>>) -> Self {
+        self.prop(spans, true, |n, spans| n.spans = spans)
+    }
+    pub fn text_options(self, options: impl Input<TextOptions>) -> Self {
+        self.prop(options, true, |n, options| {
+            n.text_options = options;
+            if options.wrap || options.ellipsis {
+                n.style.flex_shrink = 1.;
+                n.style.min_size.width = length(0.);
+            }
+        })
+    }
+    pub fn line_height(self, px: impl Input<f32>) -> Self {
+        self.prop(px, true, |n, height| {
+            n.text_options.line_height = Some(height)
+        })
+    }
+    pub fn text_align(self, align: impl Input<TextAlign>) -> Self {
+        self.prop(align, true, |n, align| n.text_options.align = align)
+    }
+    /// Show up to this many wrapped lines and truncate the rest with an ellipsis.
+    pub fn line_clamp(self, count: usize) -> Self {
+        self.wrap().modify(|n| {
+            n.text_options.ellipsis = true;
+            n.text_options.max_lines = count;
+        })
+    }
     pub fn wrap(self) -> Self {
         self.modify(|n| {
-            n.wrap = true;
+            n.text_options.wrap = true;
             n.style.flex_shrink = 1.;
             n.style.min_size.width = length(0.)
         })

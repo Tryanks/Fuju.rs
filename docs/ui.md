@@ -50,7 +50,15 @@ A `NonModal` popup stays in its enclosing focus scope. An outside press can both
 
 Bind a `State<String>` to `text_field`. The editor owns selection and marked text. Preedit affects the displayed value and caret without changing the model. A commit writes through the state. Selection and composition offsets in the Rust API count UTF-8 bytes. The browser adapter translates the DOM's UTF-16 offsets.
 
-Use `multiline` to wrap lines and insert line breaks with Enter. The built-in editor covers selection, clipboard text, grapheme movement and deletion, undo and redo. It stores a bounded history of text snapshots. Long documents with specialized editing or highlighting can use `TextLayout`, `Editor` and an application element. Hit testing uses grapheme carets. Complex bidirectional selections can require finer geometry than the current per-line selection rectangle.
+Use `multiline` to wrap lines and insert line breaks with Enter. The built-in editor covers selection, clipboard text, grapheme movement and deletion, undo and redo. It stores a bounded history of text snapshots. Long documents with specialized editing or highlighting can use `TextLayout`, `Editor` and an application element. Hit testing uses grapheme carets.
+
+### Styled text and selection
+
+`TextOptions` controls alignment, direction, wrapping, line height, the number of lines and ellipsis. `line_clamp(2)` wraps and fits an ellipsis when text needs more than two lines. Pass a vector to `spans` to set fonts, colors, baseline offsets, underlines and strikethroughs. Ranges count UTF-8 bytes. An attribute inside a grapheme starts at the next grapheme. Later overlapping spans override the individual attributes they supply.
+
+`TextLayout::styled` accepts the same options and spans for a custom element. Each line has visual runs with logical byte ranges. The platform shapes each styled directional run separately. A font or style boundary can therefore change ligatures or contextual forms. Use `layout.paint` when drawing text with the same geometry you measured. A logical selection can cover several disjoint rectangles on one line.
+
+At a line wrap or a change in direction a caret has two possible positions. `hit_caret` and `caret_rect` preserve that distinction with `Affinity`. Use upstream for the end of the preceding run, downstream for the beginning of the next. For link handling, `cx.event_info()` includes the nearest text hit at the current node. `View::text_geometry` gives the application a read handle to the latest arranged text layout, its transform into the window and its clip. This includes padding, transforms and scrolling within a field. The handle reads `None` before arrangement or while the node is hidden.
 
 ## A custom element
 

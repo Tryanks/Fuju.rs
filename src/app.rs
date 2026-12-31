@@ -12,6 +12,8 @@ pub(crate) use drag::DragSource;
 pub use drag::{DragData, DragPhase};
 mod layout;
 mod route;
+mod text_geometry;
+pub use text_geometry::TextGeometry;
 
 /// A mounted window's UI runtime. Headless and native hosts use the same entry points.
 pub struct App {
@@ -182,6 +184,9 @@ impl App {
         for (id, n) in &t.nodes {
             if n.list.is_some() {
                 changed |= t.publish_list(&mut self.rt, id);
+            }
+            if let Some(state) = n.text_geometry {
+                changed |= self.rt.run(n.scope, |cx| state.set(cx, n.text_geometry()));
             }
             if let Some(signal) = n.geometry {
                 let geometry = if n.layout.visible {

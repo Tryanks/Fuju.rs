@@ -1,5 +1,6 @@
 //! HarfRust shaping and system font discovery for Linux, Android and the headless server.
 use super::*;
+use crate::Rect;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 use std::{cell::RefCell, rc::Rc};
 

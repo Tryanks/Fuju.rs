@@ -294,8 +294,8 @@ impl DerefMut for Cx<'_> {
 impl Cx<'_> {
     /// Present only while handling routed input. The position is in window
     /// coordinates. Positions in the event itself are local to the receiver.
-    pub fn event_info(&self) -> Option<&crate::EventInfo> {
-        self.input.as_ref()
+    pub fn event_info(&self) -> Option<crate::EventInfo> {
+        self.input
     }
     /// Keep mouse movement and release routed to this receiver.
     pub fn capture_pointer(&mut self) {

@@ -68,6 +68,7 @@ impl Pointers {
         EventInfo {
             target: self.target.unwrap_or(id),
             current: id,
+            text_hit: None,
             capture,
             position: self.position,
             pointer: self.kind,

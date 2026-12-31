@@ -3,11 +3,7 @@ use taffy::prelude::length;
 
 impl Node {
     pub(super) fn typeset(&mut self, fonts: &dyn TextSystem, width: f32) {
-        let width = if self.wrap {
-            width.max(0.)
-        } else {
-            f32::INFINITY
-        };
+        let width = width.max(0.);
         if self.text_width == width {
             return;
         }
@@ -18,7 +14,20 @@ impl Node {
         } else {
             return;
         };
-        self.text_layout = TextLayout::new(fonts, &content, &self.inherited_font, width);
+        let mut options = self.text_options;
+        if let Some(e) = &self.editor {
+            options.wrap = e.multiline;
+            options.ellipsis = false;
+            options.max_lines = usize::MAX;
+        }
+        self.text_layout = std::rc::Rc::new(TextLayout::styled(
+            fonts,
+            &content,
+            &self.inherited_font,
+            width,
+            options,
+            &self.spans,
+        ));
         self.text_width = width;
         self.redraw = true;
     }
@@ -71,9 +80,9 @@ impl Node {
         if self.text.is_some() && !native {
             let font = &self.inherited_font;
             let color = self.inherited_color;
-            let mut p = self.padding;
+            let p = self.padding - self.editor.as_ref().map_or(Point::ZERO, |e| e.offset);
+            self.text_layout.paint_background(&mut c, p);
             if let Some(e) = &self.editor {
-                p = p - e.offset;
                 if e.text().is_empty() && e.composition.is_none() && !self.placeholder.is_empty() {
                     let y = self
                         .text_layout
@@ -116,17 +125,7 @@ impl Node {
                     );
                 }
             }
-            for l in &self.text_layout.lines {
-                if !l.text.is_empty() {
-                    c.draw(Paint::Text {
-                        origin: p + Point::new(0., l.baseline),
-                        text: l.text.clone(),
-                        font: font.clone(),
-                        color,
-                        width: l.metrics.width,
-                    })
-                }
-            }
+            self.text_layout.paint_text(&mut c, p, color);
         }
         if let Some(el) = &self.custom {
             el.paint(&mut c)

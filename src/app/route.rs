@@ -296,7 +296,10 @@ impl App {
             return false;
         }
         let mut inv = Invalidate::default();
-        let info = self.pointer.info(self.pressed, self.hover, id, capture);
+        let mut info = self.pointer.info(self.pressed, self.hover, id, capture);
+        if let Some(g) = n.text_geometry() {
+            info.text_hit = g.hit(info.position);
+        }
         let mut captured = false;
         let mut local_prevent = false;
         let prevented = if self.pointer.target.is_some() {
