@@ -1,7 +1,7 @@
 // Linux selections can disappear when the last clipboard handle is dropped.
 // Share one lazy handle across windows for the lifetime of the event loop.
 #[derive(Default)]
-pub(super) struct Clipboard {
+pub struct Clipboard {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     handle: Option<arboard::Clipboard>,
 }

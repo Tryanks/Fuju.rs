@@ -67,6 +67,7 @@ For Apple builds install the matching Xcode SDK. Windows builds use the MSVC too
 
 - [State, scopes, asynchronous work and lists](docs/state.md)
 - [Layout, input, custom elements and headless testing](docs/ui.md)
+- [Window lifecycle, native integration and custom hosts](docs/windows.md)
 - [Rendering, text and image backends](docs/rendering.md)
 - [Remote browser sessions](docs/remote.md)
 - [Embedded web content](docs/webview.md)

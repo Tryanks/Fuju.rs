@@ -1,0 +1,104 @@
+# Windows and application hosts
+
+A mounted `App` owns one UI runtime. Native windows and remote pages each
+own an app. Shared application data can live outside them. Keep handles
+to UI state within their owning runtime and send events to other windows
+through an inbox or a native window proxy.
+
+## Observe the environment
+
+`ui.window()` returns a small copyable handle. Its `info()` and `language()`
+are read-only signals. The initial size is a placeholder until the first
+layout. Use bindings for anything that depends on the current monitor,
+focus or visible viewport.
+
+```rust
+use fuju::prelude::*;
+
+fn content(ui: &mut Ui) {
+    let window = ui.window();
+    let info = window.info();
+    ui.column(|ui| {
+        ui.text("Full screen").on_activate(move |cx| {
+            let current = info.get(cx);
+            window.fullscreen(cx, !current.fullscreen);
+        });
+    })
+    .height(info.select(|w| w.visual_viewport().height))
+    .background(info.select(|w| match w.preferences.colors {
+        ColorScheme::Light => Color::WHITE,
+        ColorScheme::Dark => Color::hex(0x181818),
+    }));
+}
+```
+
+The layout root spans the whole surface. `visual_viewport()` excludes
+the safe area and the on-screen keyboard. Where these overlap it
+subtracts the larger inset on each edge. A host can supply new values
+with `App::update_window` and `App::set_language`. Reduced motion makes
+`ui.animate` finish immediately, including a transition already running.
+
+## Close and confirm
+
+`ui.on_close_requested` registers a guard with the current mount scope.
+Guards run newest first. Return `CloseDecision::KeepOpen` to defer
+closing while the application shows a prompt or saves a file. After
+confirmation call `window.close(cx)`. A menu item that asks for the
+ordinary close behavior calls `window.request_close(cx)`. A destroyed
+native window or lost browser connection cannot wait for confirmation.
+
+## Native integration
+
+Use `native::run` for one window, or pass initial `WindowSpec` values to
+`native::run_windows`. On Android call `native::run_android` with the
+activity. To configure the platform loop, build a winit event loop with
+event type `native::HostEvent`, then call `native::launch`. The
+`native` module re-exports the matching versions of winit and
+raw-window-handle.
+
+```rust
+use fuju::{prelude::*, native::WindowSpec};
+
+fn editor(ui: &mut Ui) {
+    let w = ui.window();
+    ui.text("Move").on_event(move |cx, event| {
+        if matches!(event, Event::PointerDown { button: Button::Primary, .. }) {
+            w.native(cx, |host| { let _ = host.window.drag_window(); });
+            true
+        } else {
+            false
+        }
+    });
+    ui.text("Another window").on_activate(move |cx| {
+        w.open(cx, || WindowSpec::new("New", editor));
+    });
+}
+```
+
+`WindowHandle::native` queues a callback on this surface. Its
+`WindowContext` borrows the real window, event loop, app and clipboard.
+Use the window for native operations such as resizing, decoration,
+monitor queries or embedding. A delegate installed with
+`WindowSpec::on_event` also sees raw window events, surface creation,
+suspension, resumption, low memory, completed frame submission and
+closing. Returning true consumes ordinary input. Changes to size, scale,
+focus, modifiers, visibility and lifecycle still reach the window host.
+
+`WindowContext::proxy` returns a thread-safe address. A tray, menu or
+notification handler can call `proxy.action(action)` to dispatch through
+the focused view, or `proxy.post` to run work on the UI thread. A proxy
+expires with the surface. An accepted post can be discarded if that
+surface closes first. Android releases the surface on suspension. The
+next `Opened` notification supplies a new proxy for the same app.
+`WindowContext::quit` checks every window before exiting.
+
+## A custom host
+
+Flush updates before reading layout. Deliver input through `App::event`
+or the more specific pointer, clipboard and input method APIs.
+`App::next_wake` returns an optional delay. Arrange for posted work to
+wake the loop with `set_waker`. On a frame call `tick`, then `paint`
+with a target and present the result. Drain `take_window_requests` after
+updates. Run requests in order, calling `allow_close` for a request to
+close and honoring a confirmed close directly. Ignore host extensions
+you do not implement. Keep all OS callbacks outside tree borrows.

@@ -21,7 +21,10 @@ use crate::apple::{Fonts, Renderer};
 use crate::win::{Fonts, Renderer};
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use crate::{PortableFonts as Fonts, gpu::Renderer};
-use clipboard::Clipboard;
+pub use clipboard::Clipboard;
+pub use raw_window_handle;
+mod host;
+pub use host::{NativeEvent, WindowContext, WindowProxy};
 
 /// Initial configuration. An application owns its state across surface recreation.
 pub struct WindowSpec {
@@ -30,6 +33,7 @@ pub struct WindowSpec {
     pub fonts: Fonts,
     pub title: String,
     pub attributes: winit::window::WindowAttributes,
+    hook: Option<host::Hook>,
 }
 impl WindowSpec {
     pub fn new(title: impl Into<String>, build: impl FnOnce(&mut Ui)) -> Self {
@@ -50,6 +54,7 @@ impl WindowSpec {
             #[cfg(any(target_os = "linux", target_os = "android"))]
             fonts,
             title: title.into(),
+            hook: None,
             attributes: Window::default_attributes().with_inner_size(LogicalSize::new(900., 640.)),
         }
     }
@@ -63,7 +68,7 @@ pub fn run(title: impl Into<String>, build: impl FnOnce(&mut Ui)) -> Result<(), 
 #[cfg(not(target_os = "android"))]
 pub fn run_windows(windows: Vec<WindowSpec>) -> Result<(), String> {
     launch(
-        EventLoop::<Message>::with_user_event()
+        EventLoop::<HostEvent>::with_user_event()
             .build()
             .map_err(|e| e.to_string())?,
         windows,
@@ -76,7 +81,7 @@ pub fn run_android(
 ) -> Result<(), String> {
     use winit::platform::android::EventLoopBuilderExtAndroid;
     launch(
-        EventLoop::<Message>::with_user_event()
+        EventLoop::<HostEvent>::with_user_event()
             .with_android_app(android)
             .build()
             .map_err(|e| e.to_string())?,
@@ -84,23 +89,31 @@ pub fn run_android(
     )
 }
 
+/// Event type for a caller-configured winit loop passed to [launch].
+pub struct HostEvent(Message);
+
 enum Message {
+    Continue,
+    Quit,
+    Run(WindowId, std::sync::Weak<()>, host::Posted),
     Wake(WindowId),
     Access(Access),
 }
-impl From<Access> for Message {
+impl From<Access> for HostEvent {
     fn from(v: Access) -> Self {
-        Self::Access(v)
+        Self(Message::Access(v))
     }
 }
 struct Host {
-    proxy: EventLoopProxy<Message>,
+    proxy: EventLoopProxy<HostEvent>,
     clipboard: Clipboard,
     windows: Vec<Surface>,
-    pending: Vec<WindowSpec>,
+    pending: std::collections::VecDeque<WindowSpec>,
+    active: bool,
     error: Option<String>,
 }
 struct Surface {
+    live: Arc<()>,
     #[cfg(feature = "webview")]
     webviews: webview::WebViews,
     renderer: Renderer,
@@ -115,7 +128,9 @@ struct Surface {
     ime: Option<InputPurpose>,
     spec: WindowSpec,
 }
-fn launch(events: EventLoop<Message>, windows: Vec<WindowSpec>) -> Result<(), String> {
+/// Run the native host in a caller-built event loop. Configure platform
+/// initialization, app identity and activation policy on its builder.
+pub fn launch(events: EventLoop<HostEvent>, windows: Vec<WindowSpec>) -> Result<(), String> {
     if windows.is_empty() {
         return Ok(());
     }
@@ -123,7 +138,8 @@ fn launch(events: EventLoop<Message>, windows: Vec<WindowSpec>) -> Result<(), St
         proxy: events.create_proxy(),
         clipboard: Clipboard::default(),
         windows: vec![],
-        pending: windows,
+        pending: windows.into(),
+        active: false,
         error: None,
     };
     events.run_app(&mut host).map_err(|e| e.to_string())?;
@@ -136,7 +152,7 @@ fn launch(events: EventLoop<Message>, windows: Vec<WindowSpec>) -> Result<(), St
 impl Surface {
     fn open(
         events: &ActiveEventLoop,
-        proxy: EventLoopProxy<Message>,
+        proxy: EventLoopProxy<HostEvent>,
         mut spec: WindowSpec,
     ) -> Result<Self, String> {
         let attrs = spec
@@ -148,7 +164,7 @@ impl Surface {
         let adapter = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
         let id = window.id();
         spec.app.set_waker(move || {
-            let _ = proxy.send_event(Message::Wake(id));
+            let _ = proxy.send_event(HostEvent(Message::Wake(id)));
         });
         #[cfg(any(target_vendor = "apple", target_os = "windows"))]
         let renderer = {
@@ -159,7 +175,9 @@ impl Surface {
         };
         #[cfg(any(target_os = "linux", target_os = "android"))]
         let renderer = Renderer::with_fonts(window.clone(), spec.fonts.clone())?;
+        let visible = spec.attributes.visible;
         let mut surface = Self {
+            live: Arc::new(()),
             #[cfg(feature = "webview")]
             webviews: Default::default(),
             window,
@@ -174,17 +192,14 @@ impl Surface {
             spec,
             ime: None,
         };
-        surface.resize();
-        surface.window.set_visible(true);
+        surface.update_window();
+        surface.window.set_visible(visible);
+        surface.spec.app.update_window(|info| {
+            info.suspended = false;
+            info.focused = surface.window.has_focus();
+        });
         surface.window.request_redraw();
         Ok(surface)
-    }
-    fn resize(&mut self) {
-        let scale = self.window.scale_factor();
-        let logical = self.window.inner_size().to_logical::<f32>(scale);
-        self.spec
-            .app
-            .resize(Size::new(logical.width, logical.height), scale as f32);
     }
     fn update_access(&mut self) {
         self.adapter
@@ -200,8 +215,20 @@ impl Surface {
         let position = self.pointer;
         let event = match event {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                self.resize();
+                self.update_window();
                 self.window.request_redraw();
+                return Ok(());
+            }
+            WindowEvent::ThemeChanged(theme) => {
+                app.update_window(|info| info.preferences.colors = host::colors(theme));
+                self.window.request_redraw();
+                return Ok(());
+            }
+            WindowEvent::Occluded(value) => {
+                app.update_window(|info| info.occluded = value);
+                if !value {
+                    self.window.request_redraw();
+                }
                 return Ok(());
             }
             WindowEvent::RedrawRequested => {
@@ -448,7 +475,10 @@ impl Host {
         if self.error.is_some() {
             return;
         }
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            f(self)?;
+            self.service(events)
+        }));
         if let Err(e) = result.unwrap_or_else(|_| Err("Application callback panicked".to_owned())) {
             for surface in &mut self.windows {
                 surface.spec.app.mark_failed()
@@ -458,25 +488,52 @@ impl Host {
         }
     }
 }
-impl ApplicationHandler<Message> for Host {
+impl ApplicationHandler<HostEvent> for Host {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         self.with_boundary(events, |host| {
-            for spec in host.pending.drain(..) {
-                host.windows
-                    .push(Surface::open(events, host.proxy.clone(), spec)?)
+            if !host.active {
+                host.active = true;
+                for i in 0..host.windows.len() {
+                    let s = &mut host.windows[i];
+                    s.spec.app.update_window(|info| info.suspended = false);
+                    s.update_window();
+                    s.window.request_redraw();
+                    host.notify(events, i, NativeEvent::Resumed);
+                }
             }
             Ok(())
         });
     }
-    fn suspended(&mut self, _: &ActiveEventLoop) {
-        #[cfg(target_os = "android")]
-        for s in self.windows.drain(..) {
-            #[cfg(feature = "webview")]
-            let mut s = s;
-            #[cfg(feature = "webview")]
-            s.webviews.clear();
-            self.pending.push(s.spec);
-        }
+    fn suspended(&mut self, events: &ActiveEventLoop) {
+        self.with_boundary(events, |host| {
+            if !host.active {
+                return Ok(());
+            }
+            host.active = false;
+            for i in 0..host.windows.len() {
+                let app = &mut host.windows[i].spec.app;
+                app.update_window(|info| info.suspended = true);
+                app.flush();
+                host.notify(events, i, NativeEvent::Suspended);
+            }
+            #[cfg(target_os = "android")]
+            for s in host.windows.drain(..) {
+                #[cfg(feature = "webview")]
+                let mut s = s;
+                #[cfg(feature = "webview")]
+                s.webviews.clear();
+                host.pending.push_back(s.spec);
+            }
+            Ok(())
+        })
+    }
+    fn memory_warning(&mut self, events: &ActiveEventLoop) {
+        self.with_boundary(events, |host| {
+            for i in 0..host.windows.len() {
+                host.notify(events, i, NativeEvent::LowMemory);
+            }
+            Ok(())
+        })
     }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         self.with_boundary(events, |host| {
@@ -485,24 +542,56 @@ impl ApplicationHandler<Message> for Host {
             };
             let s = &mut host.windows[i];
             s.adapter.process_event(&s.window, &event);
+            let handled = host.notify(events, i, NativeEvent::Window(&event));
+            let s = &mut host.windows[i];
             if matches!(event, WindowEvent::CloseRequested | WindowEvent::Destroyed) {
-                #[cfg(feature = "webview")]
-                s.webviews.clear();
-                host.windows.remove(i);
-                if host.windows.is_empty() {
-                    events.exit()
+                if matches!(event, WindowEvent::Destroyed) || s.spec.app.allow_close() {
+                    host.close(events, i);
                 }
                 return Ok(());
             }
-            s.input(event, &mut host.clipboard)
+            let redraw = matches!(event, WindowEvent::RedrawRequested);
+            if !handled
+                || matches!(
+                    event,
+                    WindowEvent::Resized(_)
+                        | WindowEvent::ScaleFactorChanged { .. }
+                        | WindowEvent::RedrawRequested
+                        | WindowEvent::Focused(_)
+                        | WindowEvent::ThemeChanged(_)
+                        | WindowEvent::Occluded(_)
+                        | WindowEvent::ModifiersChanged(_)
+                )
+            {
+                s.input(event, &mut host.clipboard)?;
+                if redraw && s.spec.app.size().width > 0. && s.spec.app.size().height > 0. {
+                    host.notify(events, i, NativeEvent::Presented);
+                }
+            }
+            Ok(())
         })
     }
-    fn user_event(&mut self, events: &ActiveEventLoop, event: Message) {
+    fn user_event(&mut self, events: &ActiveEventLoop, event: HostEvent) {
         self.with_boundary(events, |host| {
-            let (id, access) = match event {
-                Message::Wake(id) => (id, None),
-                Message::Access(e) => (e.window_id, Some(e.window_event)),
-            };
+            let (id, access) =
+                match event.0 {
+                    Message::Continue => return Ok(()),
+                    Message::Quit => {
+                        host.quit(events);
+                        return Ok(());
+                    }
+                    Message::Run(id, live, work) => {
+                        if let Some(i) = host.windows.iter().position(|s| {
+                            s.window.id() == id && live.ptr_eq(&Arc::downgrade(&s.live))
+                        }) {
+                            work(&mut host.context(events, i));
+                            host.windows[i].spec.app.flush();
+                        }
+                        return Ok(());
+                    }
+                    Message::Wake(id) => (id, None),
+                    Message::Access(e) => (e.window_id, Some(e.window_event)),
+                };
             let Some(s) = host.windows.iter_mut().find(|s| s.window.id() == id) else {
                 return Ok(());
             };
@@ -521,6 +610,10 @@ impl ApplicationHandler<Message> for Host {
         self.with_boundary(events, |host| {
             use std::time::Instant;
             use winit::event_loop::ControlFlow;
+            if !host.active {
+                events.set_control_flow(ControlFlow::Wait);
+                return Ok(());
+            }
             let mut deadline = None;
             for surface in &mut host.windows {
                 let size = surface.spec.app.size();

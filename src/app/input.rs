@@ -107,7 +107,7 @@ impl Target {
 }
 impl View<'_> {
     /// Observe displayed text, selection and marked range. For a plain
-    /// committed value read the field's State<String> instead.
+    /// committed value read the field's `State<String>` instead.
     pub fn editing(&mut self) -> Read<Option<TextInputState>> {
         self.tree.borrow_mut().nodes[self.id]
             .editing

@@ -182,7 +182,7 @@ impl App {
         self.finish_drag(None);
         self.flush();
     }
-    /// Native file drags use a Vec<PathBuf> payload. A web host may pass
+    /// Native file drags use a `Vec<PathBuf>` payload. A web host may pass
     /// its own typed file handles instead.
     pub fn drag_external(&mut self, data: DragData, position: Point) {
         self.flush();
