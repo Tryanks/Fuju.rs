@@ -1,6 +1,28 @@
 //! Reconcile an asynchronous input connection with the focused Rust client.
 use crate::*;
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub(crate) enum Update {
+    Edit(i64, Option<TextEdit>),
+    Enter(i64),
+    #[cfg(target_os = "android")]
+    Insets([i32; 4]),
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub(super) fn purpose(value: InputPurpose) -> i32 {
+    match value {
+        InputPurpose::Text => 0,
+        InputPurpose::Terminal => 1,
+        InputPurpose::Password => 2,
+        InputPurpose::Decimal => 3,
+        InputPurpose::Telephone => 4,
+        InputPurpose::Email => 5,
+        InputPurpose::Url => 6,
+        InputPurpose::Search => 7,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct InputMirror {
     pub session: i64,
@@ -18,6 +40,39 @@ fn client(app: &App) -> Option<(NodeId, TextInputState)> {
 }
 
 impl InputMirror {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    pub fn receive(&mut self, app: &mut App, update: Update) {
+        match update {
+            Update::Edit(session, edit) => self.edit(app, session, edit),
+            Update::Enter(session) => {
+                app.flush();
+                if self.accepts(app, session) {
+                    for down in [true, false] {
+                        app.event(Event::Key {
+                            key: "Enter".into(),
+                            modifiers: Modifiers::default(),
+                            down,
+                            repeat: false,
+                        });
+                    }
+                }
+            }
+            #[cfg(target_os = "android")]
+            Update::Insets([left, top, right, bottom]) => {
+                app.update_window(|info| {
+                    let px = |n: i32| (n as f32 / info.scale).max(0.);
+                    info.keyboard = Edges {
+                        left: px(left),
+                        top: px(top),
+                        right: px(right),
+                        bottom: px(bottom),
+                    };
+                });
+                app.flush();
+            }
+        }
+    }
+
     /// Only an external change or a rejected operation replaces the input
     /// connection. An accepted edit may already have a successor in flight.
     pub fn refresh(&mut self, app: &App) -> bool {

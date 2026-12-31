@@ -33,3 +33,19 @@ python3 tools/ios/check.py target/aarch64-apple-ios-sim/debug/examples/webview
 The check creates its own simulator, installs the example and waits for
 a page title from WebKit. The host creates the page after presenting
 the first Metal frame. The check then removes the simulator.
+
+## Keyboard
+
+The native host provides a UIKit text input client for the focused
+editor. Fuju draws the glyphs, selection and caret. UIKit owns the
+keyboard, the current input language and queries for surrounding text.
+An input method receives the most recent caret rectangle in points.
+
+A custom editor supplies a `TextInputState` through `Element::text_input`,
+returns its caret and handles `Event::Edit(TextEdit::Buffer { .. })`.
+Each buffer includes the selection and any provisional marked text.
+Offsets are byte positions in that buffer. The built-in field only
+publishes a committed value after the marked range goes away. Use
+`View::editing` to observe composition. If validation rejects an edit,
+the next snapshot restores the application value. UIKit expresses a
+selection as an ordered range and does not preserve which end moved.

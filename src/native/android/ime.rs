@@ -1,5 +1,8 @@
 use super::{with_activity, with_context};
-use crate::native::{input::InputMirror, *};
+use crate::native::{
+    input::{InputMirror, Update},
+    *,
+};
 use jni::{
     JNIEnv, NativeMethod,
     objects::{GlobalRef, JClass, JString, JValue},
@@ -17,16 +20,10 @@ static NEXT: AtomicI64 = AtomicI64::new(1);
 static ROUTES: LazyLock<Mutex<HashMap<i64, EventLoopProxy<HostEvent>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(crate) enum Update {
-    Edit(i64, Option<TextEdit>),
-    Enter(i64),
-    Insets([i32; 4]),
-}
-
 pub(crate) struct Keyboard {
     pub id: i64,
     peer: GlobalRef,
-    mirror: InputMirror,
+    pub(in crate::native) mirror: InputMirror,
     caret: Option<Rect>,
 }
 
@@ -56,37 +53,6 @@ impl Keyboard {
             mirror: InputMirror::default(),
             caret: None,
         })
-    }
-
-    pub fn receive(&mut self, app: &mut App, update: Update) {
-        match update {
-            Update::Edit(session, edit) => self.mirror.edit(app, session, edit),
-            Update::Enter(session) => {
-                app.flush();
-                if self.mirror.accepts(app, session) {
-                    for down in [true, false] {
-                        app.event(Event::Key {
-                            key: "Enter".into(),
-                            modifiers: Modifiers::default(),
-                            down,
-                            repeat: false,
-                        });
-                    }
-                }
-            }
-            Update::Insets([left, top, right, bottom]) => {
-                app.update_window(|info| {
-                    let px = |n: i32| (n as f32 / info.scale).max(0.);
-                    info.keyboard = Edges {
-                        left: px(left),
-                        top: px(top),
-                        right: px(right),
-                        bottom: px(bottom),
-                    };
-                });
-                app.flush();
-            }
-        }
     }
 
     pub fn sync(&mut self, app: &App) -> Result<(), String> {
@@ -139,16 +105,7 @@ impl Keyboard {
             }
             None => (-1, -1),
         };
-        let purpose = match state.options.purpose {
-            InputPurpose::Text => 0,
-            InputPurpose::Terminal => 1,
-            InputPurpose::Password => 2,
-            InputPurpose::Decimal => 3,
-            InputPurpose::Telephone => 4,
-            InputPurpose::Email => 5,
-            InputPurpose::Url => 6,
-            InputPurpose::Search => 7,
-        };
+        let purpose = input::purpose(state.options.purpose);
         with_context(|env, _| {
             let text = env.new_string(&state.text)?;
             env.call_method(
@@ -223,6 +180,6 @@ extern "system" fn deliver(
             2 => Update::Insets([a, b, c, d]),
             _ => return,
         };
-        let _ = events.send_event(HostEvent(Message::AndroidInput(id, update)));
+        let _ = events.send_event(HostEvent(Message::MobileInput(id, update)));
     }));
 }

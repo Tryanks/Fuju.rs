@@ -257,7 +257,7 @@ impl Host {
                             if s.spec.app.focused() == Some(id)
                                 && s.spec.app.input_purpose().is_some()
                             {
-                                #[cfg(target_os = "android")]
+                                #[cfg(any(target_os = "android", target_os = "ios"))]
                                 if let Some(k) = &s.keyboard {
                                     k.show()?;
                                     continue;

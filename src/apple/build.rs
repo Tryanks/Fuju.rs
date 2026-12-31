@@ -6,6 +6,9 @@ pub fn build() {
         native.file("src/apple/webview.m");
         println!("cargo:rustc-link-lib=framework=WebKit");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        native.file("src/apple/keyboard.m");
+    }
     native
         .files([
             "src/apple/platform.m",
