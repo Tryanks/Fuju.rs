@@ -135,9 +135,13 @@ impl App {
         t.order.iter().rev().copied().find(|&id| {
             let n = &t.nodes[id];
             n.viewport.contains(p)
-                && n.world
-                    .inverse()
-                    .is_some_and(|inv| Rect::from(n.local_size).contains(inv.point(p)))
+                && n.world.inverse().is_some_and(|inv| {
+                    let local = inv.point(p);
+                    Rect::from(n.local_size).contains(local)
+                        && n.custom
+                            .as_ref()
+                            .is_none_or(|e| e.hit_test(local, n.local_size))
+                })
         })
     }
     fn available(&self, id: NodeId) -> bool {

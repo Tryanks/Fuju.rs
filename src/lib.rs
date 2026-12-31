@@ -35,7 +35,7 @@ pub mod win;
 pub mod prelude {
     pub use crate::{
         Affine, App, Button, Canvas, Color, Cx, Easing, Element, Event, Font, Geometry, Image,
-        Input, Invalidate, Keyed, Limits, Modifiers, NodeId, Paint, PaintTarget, Point, Read, Rect,
-        Role, Rx, Size, State, Target, TextInput, TextSystem, Ui, View, bind,
+        Input, Invalidate, Keyed, LayoutChildren, Limits, Modifiers, NodeId, Paint, PaintTarget,
+        Point, Read, Rect, Role, Rx, Size, State, Target, TextInput, TextSystem, Ui, View, bind,
     };
 }

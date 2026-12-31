@@ -3,6 +3,9 @@ use crate::{
     *,
 };
 use std::ops::Range;
+mod engine;
+pub use engine::LayoutChildren;
+pub(crate) use engine::LayoutNode;
 mod layout;
 mod route;
 
@@ -159,14 +162,17 @@ impl App {
     fn publish_geometry(&mut self) -> bool {
         let t = self.tree.borrow();
         let mut changed = false;
-        for &id in &t.order {
-            let n = &t.nodes[id];
+        for n in t.nodes.values() {
             if let Some(signal) = n.geometry {
-                let geometry = Geometry {
-                    bounds: n.bounds,
-                    visible: n.viewport,
-                    scroll: n.scroll,
-                    max_scroll: n.scroll_max,
+                let geometry = if n.layout.visible {
+                    Geometry {
+                        bounds: n.bounds,
+                        visible: n.viewport,
+                        scroll: n.scroll,
+                        max_scroll: n.scroll_max,
+                    }
+                } else {
+                    Geometry::default()
                 };
                 changed |= self.rt.run(n.scope, |cx| signal.set(cx, geometry));
             }
@@ -179,7 +185,7 @@ impl App {
         let tree = &mut *t;
         target.begin(self.clear);
         let fields = target.places_fields();
-        for &id in &tree.order {
+        for &(id, after) in &tree.paint_order {
             let n = &mut tree.nodes[id];
             if n.viewport.is_empty() || n.effective_opacity <= 0. {
                 continue;
@@ -204,7 +210,8 @@ impl App {
                 );
                 n.painted_as_field = native;
             }
-            for paint in &n.cache {
+            let (base, foreground) = n.cache.split_at(n.foreground);
+            for paint in if after { foreground } else { base } {
                 target.draw(&Draw {
                     node: id,
                     origin: n.world.point(Point::ZERO),
@@ -214,7 +221,10 @@ impl App {
                     paint: paint.clone(),
                 })
             }
-            if native && let Some(field) = n.field() {
+            if !after
+                && native
+                && let Some(field) = n.field()
+            {
                 target.field(id, &field)
             }
         }
@@ -234,7 +244,12 @@ impl App {
             .find_map(|(id, n)| (n.key == key).then_some(id))
     }
     pub fn bounds(&self, id: NodeId) -> Option<Rect> {
-        self.tree.borrow().nodes.get(id).map(|n| n.bounds)
+        self.tree
+            .borrow()
+            .nodes
+            .get(id)
+            .filter(|n| n.layout.visible)
+            .map(|n| n.bounds)
     }
     pub fn scroll_offset(&self, id: NodeId) -> Option<Point> {
         self.tree.borrow().nodes.get(id).map(|n| n.scroll)

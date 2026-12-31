@@ -288,3 +288,82 @@ fn stack_aligns_the_new_branch_when_a_switch_changes() {
         app.bounds(app.find("base").unwrap()).unwrap().origin()
     );
 }
+
+#[test]
+fn inline_children_share_layout_hit_testing_clipping_and_foreground_order() {
+    struct Flow;
+    impl Element for Flow {
+        fn layout(&mut self, limits: Limits, children: &mut LayoutChildren) -> Size {
+            let mut size = Size::default();
+            for index in 0..children.len() {
+                let (s, baseline) = children.measure_with_baseline(index, Limits::UNBOUNDED);
+                if index == 0 {
+                    children.set_baseline(baseline.unwrap());
+                }
+                if size.width + s.width <= limits.max.width {
+                    children.place_clipped(
+                        index,
+                        Rect::from(s).offset(Point::new(size.width, 0.)),
+                        Rect::new(size.width, 0., s.width - 1., s.height),
+                    );
+                }
+                size.width += s.width;
+                size.height = size.height.max(s.height);
+            }
+            limits.constrain(size)
+        }
+        fn paint_after(&self, canvas: &mut Canvas) {
+            canvas.fill(Rect::new(0., 0., canvas.size.width, 1.), Color::BLACK, 0.);
+        }
+    }
+    let mut signals = None;
+    let mut app = App::new(|ui| {
+        let value = ui.state("A".to_owned());
+        let extra = ui.state(false);
+        let width = ui.state(130.);
+        let mut geometry = None;
+        ui.element_with_children(Flow, |ui| {
+            ui.text(value).font_size(10.).test_id("start");
+            ui.show(extra, |ui| {
+                ui.text("B").font_size(10.);
+            });
+            let mut link = ui
+                .row(|ui| {
+                    ui.text("link");
+                })
+                .size(42.75, 25.)
+                .test_id("link")
+                .on_activate(move |cx| {
+                    extra.set(cx, true);
+                });
+            geometry = Some(link.geometry());
+        })
+        .width(width)
+        .padding(2.25)
+        .test_id("flow")
+        .background(Color::WHITE);
+        signals = Some((value, width, geometry.unwrap()));
+    });
+    let scene = app.scene();
+    let (value, width, geometry) = signals.unwrap();
+    let link = app.find("link").unwrap();
+    let flow = app.find("flow").unwrap();
+    let rect = app.bounds(link).unwrap();
+    assert_eq!(rect, Rect::new(8.25, 2.25, 42.75, 25.));
+    assert_eq!(scene.items.first().unwrap().node, flow);
+    assert_eq!(scene.items.last().unwrap().node, flow);
+    assert_eq!(app.hit_test(Point::new(rect.right() - 0.5, 8.)), Some(flow));
+    click(&mut app, rect.origin() + Point::new(1., 1.));
+    assert_eq!(app.focused(), Some(link));
+    assert_eq!(app.bounds(link).unwrap().x, 14.25);
+    app.update(|cx| value.set(cx, "AAAA".into()));
+    assert_eq!(app.bounds(link).unwrap().x, 32.25);
+    app.update(|cx| width.set(cx, 50.));
+    assert_eq!(app.bounds(link), None);
+    assert!(app.semantics().iter().all(|n| n.id != link));
+    assert_eq!(app.peek(|rx| geometry.get(rx)), Geometry::default());
+    assert_eq!(app.focused(), None);
+    app.update(|cx| width.set(cx, 150.));
+    assert_eq!(app.find("link"), Some(link));
+    assert_eq!(app.peek(|rx| geometry.get(rx)).visible.width, 41.75);
+}

@@ -1,16 +1,8 @@
 use super::*;
-use taffy::{AvailableSpace as Space, prelude::length};
-
-fn available(known: Option<f32>, space: Space) -> f32 {
-    known.unwrap_or(match space {
-        Space::Definite(v) => v,
-        Space::MinContent => 0.,
-        Space::MaxContent => f32::INFINITY,
-    })
-}
+use taffy::prelude::length;
 
 impl Node {
-    fn typeset(&mut self, fonts: &dyn TextSystem, width: f32) {
+    pub(super) fn typeset(&mut self, fonts: &dyn TextSystem, width: f32) {
         let width = if self.wrap {
             width.max(0.)
         } else {
@@ -30,7 +22,7 @@ impl Node {
         self.text_width = width;
         self.redraw = true;
     }
-    fn measure(&mut self, fonts: &dyn TextSystem, limits: Limits) -> Size {
+    pub(super) fn measure(&mut self, fonts: &dyn TextSystem, limits: Limits) -> Size {
         if let Some(el) = self.custom.as_mut() {
             return el.measure(limits, fonts);
         }
@@ -139,6 +131,10 @@ impl Node {
         if let Some(el) = &self.custom {
             el.paint(&mut c)
         }
+        self.foreground = c.commands.len();
+        if let Some(el) = &self.custom {
+            el.paint_after(&mut c)
+        }
     }
 }
 
@@ -153,11 +149,11 @@ impl Tree {
                 self.flatten(child, out)
             }
         } else {
-            out.push(node.layout)
+            out.push(id.to_u64().into())
         }
     }
     fn collect_overlays(&mut self, id: NodeId) {
-        if self.nodes[id].hidden {
+        if self.nodes[id].hidden || self.nodes[id].style.display == taffy::Display::None {
             return;
         }
         if self.nodes[id].overlay.is_some() {
@@ -167,19 +163,7 @@ impl Tree {
             self.collect_overlays(self.nodes[id].children[i])
         }
     }
-    fn prepare(&mut self, id: NodeId, font: Font, color: Color, in_stack: bool) {
-        if self.structure && !self.nodes[id].fragment {
-            let mut children = Vec::new();
-            for &child in &self.nodes[id].children {
-                self.flatten(child, &mut children)
-            }
-            if id == self.root {
-                children.extend(self.overlays.iter().map(|&id| self.nodes[id].layout))
-            }
-            self.layout
-                .set_children(self.nodes[id].layout, &children)
-                .unwrap();
-        }
+    fn prepare(&mut self, id: NodeId, font: Font, color: Color, in_stack: bool) -> bool {
         let n = &mut self.nodes[id];
         let font = n.font.clone().unwrap_or(font);
         let color = n.color.unwrap_or(color);
@@ -193,8 +177,10 @@ impl Tree {
             n.inherited_color = color;
             n.redraw = true
         }
-        if n.dirty {
-            let mut style = n.style.clone();
+        let mut dirty = n.dirty;
+        if dirty {
+            let style = &mut n.layout.style;
+            style.clone_from(&n.style);
             if in_stack && n.overlay.is_none() {
                 style.grid_row = taffy::prelude::line(1);
                 style.grid_column = taffy::prelude::line(1);
@@ -202,13 +188,40 @@ impl Tree {
             if n.hidden {
                 style.display = taffy::Display::None
             }
-            self.layout.set_style(n.layout, style).unwrap();
             n.dirty = false;
         }
         let stacked = n.stack || (n.fragment && in_stack);
+        let custom = n.layout.placed.is_some();
+        let fragment = n.fragment;
         for i in 0..n.children.len() {
-            self.prepare(self.nodes[id].children[i], font.clone(), color, stacked)
+            dirty |= self.prepare(self.nodes[id].children[i], font.clone(), color, stacked);
         }
+        if !fragment && (self.structure || (dirty && custom)) {
+            let mut children = Vec::new();
+            for &child in &self.nodes[id].children {
+                self.flatten(child, &mut children)
+            }
+            if custom {
+                children.retain(|&key| {
+                    self.nodes[engine::node(key)].layout.style.display != taffy::Display::None
+                });
+            }
+            if id == self.root {
+                children.extend(
+                    self.overlays
+                        .iter()
+                        .map(|id| taffy::NodeId::from(id.to_u64())),
+                )
+            }
+            if children != self.nodes[id].layout.children {
+                self.nodes[id].layout.children = children;
+                dirty = true;
+            }
+        }
+        if dirty {
+            self.nodes[id].layout.cache.clear();
+        }
+        dirty
     }
     pub(super) fn compute(&mut self, fonts: &dyn TextSystem, size: Size) {
         let old = std::mem::take(&mut self.overlays);
@@ -224,54 +237,32 @@ impl Tree {
             root.dirty = true
         }
         self.prepare(self.root, Font::default(), Color::BLACK, false);
-        let nodes = &mut self.nodes;
-        let space = taffy::Size {
-            width: Space::Definite(size.width),
-            height: Space::Definite(size.height),
-        };
-        self.layout
-            .compute_layout_with_measure(
-                nodes[self.root].layout,
-                space,
-                |inputs, _, context, style| {
-                    taffy::compute_leaf_layout(
-                        inputs,
-                        style,
-                        |_, _| 0.,
-                        |known, space| {
-                            let Some(id) = context else {
-                                return taffy::Size::ZERO;
-                            };
-                            let limits = Limits {
-                                min: Size::new(
-                                    known.width.unwrap_or(0.),
-                                    known.height.unwrap_or(0.),
-                                ),
-                                max: Size::new(
-                                    available(known.width, space.width),
-                                    available(known.height, space.height),
-                                ),
-                            };
-                            let size = nodes[*id].measure(fonts, limits);
-                            taffy::Size {
-                                width: known.width.unwrap_or(size.width),
-                                height: known.height.unwrap_or(size.height),
-                            }
-                        },
-                    )
-                },
-            )
-            .unwrap();
+        engine::compute(self, fonts, size);
         self.structure = false;
         self.layout_dirty = false;
     }
     pub(super) fn place_all(&mut self, fonts: &dyn TextSystem, size: Size) {
+        for &id in &self.order {
+            if let Some(n) = self.nodes.get_mut(id) {
+                n.layout.visible = false;
+            }
+        }
         self.order.clear();
+        self.paint_order.clear();
         self.place(self.root, fonts, Affine::IDENTITY, size.into(), 1., true);
         for i in 0..self.overlays.len() {
             let id = self.overlays[i];
             let node = &self.nodes[id];
-            let l = self.layout.layout(node.layout).unwrap();
+            let mut owner = node.parent;
+            while let Some(parent) = owner
+                && self.nodes[parent].fragment
+            {
+                owner = self.nodes[parent].parent;
+            }
+            if owner.is_some_and(|p| !self.nodes[p].layout.visible) {
+                continue;
+            }
+            let l = node.layout.result;
             let popup = node.overlay.unwrap();
             let p = if let Some(anchor) = popup.anchor {
                 if !self.order.contains(&anchor) {
@@ -305,11 +296,12 @@ impl Tree {
         mut enabled: bool,
     ) {
         let n = &mut self.nodes[id];
-        if n.hidden {
+        if n.hidden || n.style.display == taffy::Display::None {
             return;
         }
         if !n.fragment {
-            let l = self.layout.layout(n.layout).unwrap();
+            let l = n.layout.result;
+            n.layout.visible = true;
             let size = Size::new(l.size.width, l.size.height);
             world = world * Affine::translate(l.location.x, l.location.y) * n.transform;
             n.world = world;
@@ -340,13 +332,27 @@ impl Tree {
                 n.scroll.y = n.scroll.y.clamp(0., n.scroll_max.y);
                 world = world * Affine::translate(-n.scroll.x, -n.scroll.y)
             }
-            self.order.push(id)
+            self.order.push(id);
+            self.paint_order.push((id, false));
         }
-        for i in 0..n.children.len() {
-            let child = self.nodes[id].children[i];
-            if self.nodes[child].overlay.is_none() {
-                self.place(child, fonts, world, clip, opacity, enabled)
+        let after = n.custom.is_some();
+        if let Some(placed) = &n.layout.placed {
+            for i in 0..placed.len() {
+                let (child, child_clip) = self.nodes[id].layout.placed.as_ref().unwrap()[i];
+                let child_clip =
+                    child_clip.map_or(clip, |local| clip.intersection(world.bounds(local)));
+                self.place(child, fonts, world, child_clip, opacity, enabled)
             }
+        } else {
+            for i in 0..n.children.len() {
+                let child = self.nodes[id].children[i];
+                if self.nodes[child].overlay.is_none() {
+                    self.place(child, fonts, world, clip, opacity, enabled)
+                }
+            }
+        }
+        if after {
+            self.paint_order.push((id, true))
         }
     }
 }

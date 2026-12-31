@@ -19,6 +19,19 @@ pub struct Limits {
     pub max: Size,
 }
 impl Limits {
+    pub const UNBOUNDED: Self = Self::loose(Size::new(f32::INFINITY, f32::INFINITY));
+    pub const fn loose(max: Size) -> Self {
+        Self {
+            min: Size::new(0., 0.),
+            max,
+        }
+    }
+    pub const fn tight(size: Size) -> Self {
+        Self {
+            min: size,
+            max: size,
+        }
+    }
     pub fn constrain(self, s: Size) -> Size {
         Size::new(
             s.width.max(self.min.width).min(self.max.width),
@@ -94,7 +107,25 @@ pub trait Element: 'static {
     fn measure(&mut self, limits: Limits, _fonts: &dyn TextSystem) -> Size {
         limits.min
     }
-    fn paint(&self, canvas: &mut Canvas<'_>);
+    /// Lay out children in the content box. The final call supplies a tight
+    /// size. Trial calls may happen in any order and must have no side effects.
+    fn layout(&mut self, limits: Limits, children: &mut LayoutChildren<'_>) -> Size {
+        let mut size = limits.min;
+        for i in 0..children.len() {
+            let measured = children.measure(i, Limits::loose(limits.max));
+            size.width = size.width.max(measured.width);
+            size.height = size.height.max(measured.height);
+            children.place(i, measured.into());
+        }
+        limits.constrain(size)
+    }
+    fn paint(&self, _canvas: &mut Canvas<'_>) {}
+    /// Draw above the children, for instance a selection or a focus ring.
+    fn paint_after(&self, _canvas: &mut Canvas<'_>) {}
+    /// Refine the hit area within this element's local bounds.
+    fn hit_test(&self, _point: Point, _size: Size) -> bool {
+        true
+    }
     fn event(&mut self, _cx: &mut Cx, _event: &Event, _inv: &mut Invalidate) -> bool {
         false
     }
@@ -119,7 +150,7 @@ pub(crate) struct Node {
     pub list: Option<list::ListState>,
     pub parent: Option<NodeId>,
     pub children: Vec<NodeId>,
-    pub layout: taffy::NodeId,
+    pub layout: crate::app::LayoutNode,
     pub scope: ScopeId,
     pub style: Style,
     pub dirty: bool,
@@ -170,6 +201,7 @@ pub(crate) struct Node {
     pub image: Option<Image>,
     pub custom: Option<Box<dyn Element>>,
     pub cache: Vec<Paint>,
+    pub foreground: usize,
     pub padding: Point,
     pub local_size: Size,
     pub content_size: Size,
@@ -190,7 +222,7 @@ pub(crate) struct Tree {
     pub requests: State<Vec<Request>>,
     pub nodes: SlotMap<NodeId, Node>,
     pub root: NodeId,
-    pub layout: taffy::TaffyTree<NodeId>,
+    pub paint_order: Vec<(NodeId, bool)>,
     pub changed: bool,
     pub structure: bool,
     pub layout_dirty: bool,
@@ -204,14 +236,13 @@ impl Tree {
             requests,
             nodes: SlotMap::with_key(),
             root: NodeId::default(),
-            layout: taffy::TaffyTree::new(),
+            paint_order: vec![],
             changed: true,
             structure: true,
             layout_dirty: true,
             overlays: vec![],
             order: vec![],
         };
-        tree.layout.disable_rounding();
         tree.root = tree.insert(None, scope);
         Rc::new(RefCell::new(tree))
     }
@@ -221,7 +252,6 @@ impl Tree {
             flex_shrink: 0.,
             ..Default::default()
         };
-        let layout = self.layout.new_leaf(style.clone()).unwrap();
         let id = self.nodes.insert(Node {
             #[cfg(feature = "webview")]
             webview: None,
@@ -230,7 +260,7 @@ impl Tree {
             parent,
             scope,
             children: vec![],
-            layout,
+            layout: Default::default(),
             style,
             dirty: true,
             redraw: true,
@@ -280,6 +310,7 @@ impl Tree {
             image: None,
             custom: None,
             cache: vec![],
+            foreground: 0,
             padding: Point::ZERO,
             local_size: Size::default(),
             content_size: Size::default(),
@@ -289,7 +320,6 @@ impl Tree {
             interaction: None,
             geometry: None,
         });
-        self.layout.set_node_context(layout, Some(id)).unwrap();
         if let Some(parent) = parent {
             self.nodes[parent].children.push(id)
         }
@@ -314,7 +344,6 @@ impl Tree {
             for child in n.children {
                 self.drop_branch(child)
             }
-            self.layout.remove(n.layout).unwrap();
         }
         self.structure = true;
         self.changed = true;
@@ -445,7 +474,22 @@ impl Ui<'_> {
         self.element(Painted(paint))
     }
     pub fn element(&mut self, element: impl Element) -> View<'_> {
-        let v = self.add().modify(|n| n.custom = Some(Box::new(element)));
+        Self::attach(self.add(), element)
+    }
+    /// Mount ordinary children under a custom element. The element controls
+    /// their size, placement and drawing order through [Element::layout].
+    pub fn element_with_children(
+        &mut self,
+        element: impl Element,
+        children: impl FnOnce(&mut Ui),
+    ) -> View<'_> {
+        let v = self
+            .container(children)
+            .modify(|n| n.layout.placed = Some(Vec::new()));
+        Self::attach(v, element)
+    }
+    fn attach<'a>(view: View<'a>, element: impl Element) -> View<'a> {
+        let v = view.modify(|n| n.custom = Some(Box::new(element)));
         let id = v.id;
         let tree = v.tree.clone();
         v.rt.bind(
@@ -568,6 +612,14 @@ impl View<'_> {
     }
     pub fn layout(self, f: impl FnOnce(&mut Style)) -> Self {
         self.modify(|n| f(&mut n.style))
+    }
+    /// Bind a subset of the layout properties without rebuilding this view.
+    pub fn layout_with<T: 'static>(
+        self,
+        input: impl Input<T>,
+        set: impl Fn(&mut Style, T) + 'static,
+    ) -> Self {
+        self.prop(input, true, move |n, value| set(&mut n.style, value))
     }
     pub fn width(self, w: impl Input<f32>) -> Self {
         self.prop(w, true, |n, v| n.style.size.width = length(v))

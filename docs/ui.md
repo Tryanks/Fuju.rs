@@ -71,6 +71,14 @@ fn meter(ui: &mut Ui, source: Read<f32>) {
 
 Reads in `update` register dependencies. Call `inv.layout()` instead of `inv.paint()` when the intrinsic size changes. The host can reuse local drawing commands across frames. Keep painting free of state changes. For simple static drawing use `ui.canvas`. For animated values use `ui.animate(source, duration, easing)` and bind the returned read handle. A transition can change target while in motion.
 
+### Containers with their own layout
+
+Use `ui.element_with_children(element, |ui| { … })` to lay out ordinary children yourself. This works for an inline flow with links and embedded controls, for example. Implement `Element::layout`. Its `LayoutChildren` contains direct, visible children in source order, including the current contents of structural branches. Call `measure` or `measure_with_baseline` as often as necessary. Use `Limits::UNBOUNDED` for natural sizes, `Limits::loose` for an upper bound or `Limits::tight` for a fixed size. Return the desired size of the content area, excluding the container's padding and border.
+
+The final pass supplies tight limits. Place each child at most once with `place` or `place_clipped`. Positions and optional clip rectangles are in the content area's coordinates. Placement order determines drawing order, with the last child on top for hit testing. An unplaced child keeps its state but leaves the interaction and accessibility trees. The container draws its background and `paint` first, then children, then `paint_after`. Both paint callbacks use the outer box. A custom `hit_test` can narrow an element's own hit area.
+
+Placements during trial passes have no effect. Use `is_final` when saving geometry for painting. Leave application state, selection and scrolling alone during all layout passes. Read reactive inputs in `update` and request a new layout with `inv.layout()`. For changes that only affect style, `layout_with(input, |style, value| …)` binds individual Taffy properties.
+
 ## Headless hosts
 
 Build `App::new`, install a text system, call `resize` and flush. The default `TestFonts` supplies deterministic metrics for tests. Supply the event loop's wake callback with `set_waker`. Deliver input via `event`, background changes via an inbox and synchronous model changes via `update`. When `needs_frame()` is true, call `tick()` and then `paint` or `scene`. In deterministic tests, use `advance(duration)` in place of `tick()`. The scene carries drawing commands and can be inspected without a device. See [the window tests](../tests/window.rs).
