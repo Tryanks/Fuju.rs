@@ -118,7 +118,13 @@ impl Surface {
     pub(super) fn update_window(&mut self) {
         let window = &self.window;
         let scale = window.scale_factor();
-        let logical = window.inner_size().to_logical::<f32>(scale);
+        // UIKit's inner size already excludes the safe area. Input,
+        // the Metal layer and the web children all use the full view.
+        #[cfg(target_os = "ios")]
+        let physical = window.outer_size();
+        #[cfg(not(target_os = "ios"))]
+        let physical = window.inner_size();
+        let logical = physical.to_logical::<f32>(scale);
         self.spec.app.update_window(|info| {
             info.size = Size::new(logical.width, logical.height);
             info.scale = scale as f32;

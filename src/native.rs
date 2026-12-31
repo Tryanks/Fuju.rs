@@ -189,6 +189,8 @@ impl Surface {
             .with_title(&spec.title)
             .with_visible(false);
         let window = Arc::new(events.create_window(attrs).map_err(|e| e.to_string())?);
+        #[cfg(target_os = "ios")]
+        environment::attach_scene(&window, spec.attributes.visible)?;
         let adapter = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
         let id = window.id();
         #[cfg(target_os = "windows")]

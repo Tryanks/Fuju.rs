@@ -73,3 +73,20 @@ pub(super) fn refresh(app: &mut App, window: &Window) {
         app.set_language(language);
     }
 }
+
+#[cfg(target_os = "ios")]
+pub(in crate::native) fn attach_scene(window: &Window, visible: bool) -> Result<(), String> {
+    unsafe extern "C" {
+        fn fj_attach_scene(view: *mut c_void, visible: bool) -> bool;
+    }
+    let handle = window.window_handle().map_err(|e| e.to_string())?;
+    let RawWindowHandle::UiKit(h) = handle.as_raw() else {
+        return Err("Expected a UIKit view".into());
+    };
+    // The event loop retains the UIWindow and runs here on the main thread.
+    if unsafe { fj_attach_scene(h.ui_view.as_ptr(), visible) } {
+        Ok(())
+    } else {
+        Err("No foreground application scene for the iOS window".into())
+    }
+}

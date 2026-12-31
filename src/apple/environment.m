@@ -98,3 +98,49 @@ void *fj_watch_environment(void *owner, FjObserverCallback changed, FjObserverCa
 void fj_unwatch_environment(void *observer) {
     (void)CFBridgingRelease(observer);
 }
+
+#if TARGET_OS_IOS
+// The host uses one application scene. Winit creates its window with
+// initWithFrame:, which can leave a perfectly live window off the screen.
+bool fj_attach_scene(void *raw, bool visible) {
+    UIView *view = (__bridge UIView *)raw;
+    UIWindow *window = view.window;
+    if (!window) return false;
+    if (@available(iOS 13, *)) {
+        UIWindowScene *scene = window.windowScene;
+        if (!scene) {
+            for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes) {
+                if (![candidate isKindOfClass:UIWindowScene.class]) continue;
+                if (![candidate.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) continue;
+                if (candidate.activationState == UISceneActivationStateForegroundActive) {
+                    scene = (UIWindowScene *)candidate;
+                    break;
+                }
+                if (candidate.activationState == UISceneActivationStateForegroundInactive) {
+                    scene = (UIWindowScene *)candidate;
+                }
+            }
+            if (!scene) {
+                return [NSBundle.mainBundle objectForInfoDictionaryKey:@"UIApplicationSceneManifest"] == nil;
+            }
+            window.windowScene = scene;
+        }
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
+        if (@available(iOS 26, *)) {
+            window.frame = scene.effectiveGeometry.coordinateSpace.bounds;
+        } else
+#endif
+        {
+            // UIWindowSceneGeometry lacks coordinateSpace before iOS 26.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            window.frame = scene.coordinateSpace.bounds;
+#pragma clang diagnostic pop
+        }
+        if (visible) [window makeKeyAndVisible];
+        else window.hidden = YES;
+        [window layoutIfNeeded];
+    }
+    return true;
+}
+#endif

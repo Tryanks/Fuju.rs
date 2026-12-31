@@ -71,6 +71,7 @@ For Apple builds install the matching Xcode SDK. Windows builds use the MSVC too
 - [Rendering, text and image backends](docs/rendering.md)
 - [Remote browser sessions](docs/remote.md)
 - [Embedded web content](docs/webview.md)
+- [iOS application and simulator](docs/ios.md)
 - [Android activity and input](docs/android.md)
 - [Examples](examples) and [regression tests](tests)
 

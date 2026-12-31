@@ -1,0 +1,35 @@
+# An iOS application
+
+Use the `native` feature and the normal Rust entry point. Call
+`fuju::native::run` or `run_windows` on the main thread. The event loop
+starts UIKit itself. Use one application scene. The window fills that
+scene and follows its orientation and size. The application owns the
+bundle identifier, signing, app icons and privacy descriptions.
+
+Include a scene configuration in the app's Info.plist, as in the
+[working example](../tools/ios/Info.plist). The system needs to create
+a window scene before Fuju can attach the Metal surface. The example
+uses the static configuration described in
+[Apple's UIKit migration guide](https://developer.apple.com/documentation/technotes/tn3187-migrating-to-the-uikit-scene-based-life-cycle).
+It has no storyboard and needs no custom scene delegate.
+
+Layout, touches and child views share the full window in points.
+`WindowInfo::safe_area` supplies the margins to avoid obstructions.
+Use `visual_viewport()` when the on-screen keyboard matters too.
+The [web example](../examples/webview.rs) binds the page and its title
+to the safe area. Keep a background outside that container to draw under
+the status bar.
+
+To exercise the example on an Apple Silicon Mac, install an iOS simulator
+runtime in Xcode and run the following in the checkout.
+
+```sh
+rustup target add aarch64-apple-ios-sim
+export IPHONEOS_DEPLOYMENT_TARGET=16.0
+cargo build --locked --target aarch64-apple-ios-sim --example webview --features webview
+python3 tools/ios/check.py target/aarch64-apple-ios-sim/debug/examples/webview
+```
+
+The check creates its own simulator, installs the example and waits for
+a page title from WebKit. The host creates the page after presenting
+the first Metal frame. The check then removes the simulator.

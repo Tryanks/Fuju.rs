@@ -58,3 +58,15 @@ jobs:
       - run: cargo +stable doc --locked --no-deps --target aarch64-linux-android --features webview
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Launch the iOS example
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        run: |
+          case "$(uname -m)" in
+            arm64) target=aarch64-apple-ios-sim ;;
+            x86_64) target=x86_64-apple-ios ;;
+            *) exit 1 ;;
+          esac
+          rustup target add --toolchain stable "$target"
+          cargo +stable build --locked --target "$target" --example webview --features webview
+          python3 tools/ios/check.py "target/$target/debug/examples/webview"

@@ -783,6 +783,17 @@ impl View<'_> {
             }
         })
     }
+    /// Independent logical insets, for example the safe area of a window.
+    pub fn padding_edges(self, edges: impl Input<Edges>) -> Self {
+        self.prop(edges, true, |n, e| {
+            n.style.padding = taffy::Rect {
+                left: length(e.left),
+                right: length(e.right),
+                top: length(e.top),
+                bottom: length(e.bottom),
+            }
+        })
+    }
     pub fn padding_xy(self, x: f32, y: f32) -> Self {
         self.layout(|s| {
             s.padding = taffy::Rect {
