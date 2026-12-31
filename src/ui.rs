@@ -174,6 +174,8 @@ impl<F: Fn(&mut Canvas<'_>) + 'static> Element for Painted<F> {
 pub(crate) type TreeRef = Rc<RefCell<Tree>>;
 pub(crate) type Handler = Box<dyn FnMut(&mut Cx, &Event) -> bool>;
 pub(crate) struct Node {
+    #[cfg(all(feature = "composition", not(target_os = "android")))]
+    pub native_layer: Option<crate::native::composition::Factory>,
     #[cfg(feature = "webview")]
     pub webview: Option<crate::webview::Mount>,
     pub overlay: Option<Overlay>,
@@ -311,6 +313,8 @@ impl Tree {
             ..Default::default()
         };
         let id = self.nodes.insert(Node {
+            #[cfg(all(feature = "composition", not(target_os = "android")))]
+            native_layer: None,
             #[cfg(feature = "webview")]
             webview: None,
             overlay: None,

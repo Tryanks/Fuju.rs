@@ -1,6 +1,8 @@
 //! Linux and Android renderer. Both wgpu backends consume the same primitive
 //! arrays and use the WGSL scene shaders from Fuju. Each surface image receives
 //! a complete frame, with no assumptions about the order of image acquisition.
+#[cfg(all(feature = "composition", target_os = "linux"))]
+pub(crate) mod composition;
 mod data;
 mod readback;
 mod textures;
@@ -81,6 +83,10 @@ impl Renderer {
     pub fn set_fonts(&mut self, fonts: crate::PortableFonts) {
         if let Some(state) = &mut self.state {
             state.painter.textures.set_fonts(fonts.clone());
+            #[cfg(all(feature = "composition", target_os = "linux"))]
+            {
+                state.font_revision = state.font_revision.wrapping_add(1);
+            }
         }
         self.fonts = fonts;
     }
@@ -134,46 +140,12 @@ impl Renderer {
             let state = self.state.as_mut().unwrap();
             let window = self.window.as_ref().ok_or("No window to present to")?;
             let port = state.presentation.as_mut().unwrap();
-            if !port.configured || port.config.width != w || port.config.height != h {
-                let max = state.painter.device.limits().max_texture_dimension_2d;
-                if w > max || h > max {
-                    return Err(format!("Surface {w} × {h} exceeds device limit {max}"));
-                }
-                port.config.width = w;
-                port.config.height = h;
-                port.surface.configure(&state.painter.device, &port.config);
-                port.configured = true;
+            match port.present(&mut state.painter, scene, size, scale, Some(window))? {
+                Present::Done => return Ok(()),
+                Present::Lost => self.state = None,
+                Present::Retry => continue,
+                Present::Later => break,
             }
-            use CurrentSurfaceTexture as Frame;
-            let frame = match port.surface.get_current_texture() {
-                Frame::Success(frame) => frame,
-                Frame::Suboptimal(frame) => {
-                    port.configured = false;
-                    frame
-                }
-                Frame::Outdated => {
-                    port.configured = false;
-                    continue;
-                }
-                Frame::Lost => {
-                    self.state = None;
-                    continue;
-                }
-                Frame::Timeout => {
-                    window.request_redraw();
-                    return Ok(());
-                }
-                Frame::Occluded => return Ok(()),
-                Frame::Validation => return Err("Could not acquire the wgpu surface".into()),
-            };
-            let view = frame.texture.create_view(&TextureViewDescriptor {
-                format: Some(state.format),
-                ..Default::default()
-            });
-            state.painter.paint(scene, size, scale, &view)?;
-            window.pre_present_notify();
-            state.painter.queue.present(frame);
-            return Ok(());
         }
         if let Some(window) = &self.window {
             window.request_redraw()
@@ -191,7 +163,70 @@ struct Presentation {
     configured: bool,
 }
 
+enum Present {
+    Done,
+    Lost,
+    Retry,
+    Later,
+}
+
+impl Presentation {
+    fn present(
+        &mut self,
+        painter: &mut Painter,
+        scene: &Scene,
+        size: Size,
+        scale: f32,
+        window: Option<&Window>,
+    ) -> Result<Present, String> {
+        let w = (size.width * scale).round() as u32;
+        let h = (size.height * scale).round() as u32;
+        if !self.configured || self.config.width != w || self.config.height != h {
+            let max = painter.device.limits().max_texture_dimension_2d;
+            if w > max || h > max {
+                return Err(format!("Surface {w} × {h} exceeds device limit {max}"));
+            }
+            self.config.width = w;
+            self.config.height = h;
+            self.surface.configure(&painter.device, &self.config);
+            self.configured = true;
+        }
+        use CurrentSurfaceTexture as Frame;
+        let frame = match self.surface.get_current_texture() {
+            Frame::Success(frame) => frame,
+            Frame::Suboptimal(frame) => {
+                self.configured = false;
+                frame
+            }
+            Frame::Outdated => {
+                self.configured = false;
+                return Ok(Present::Retry);
+            }
+            Frame::Lost => return Ok(Present::Lost),
+            Frame::Timeout => return Ok(Present::Later),
+            Frame::Occluded => return Ok(Present::Done),
+            Frame::Validation => return Err("Could not acquire the wgpu surface".into()),
+        };
+        let view = frame.texture.create_view(&TextureViewDescriptor {
+            format: Some(self.config.format.remove_srgb_suffix()),
+            ..Default::default()
+        });
+        painter.paint(scene, size, scale, &view)?;
+        if let Some(window) = window {
+            window.pre_present_notify();
+        }
+        painter.queue.present(frame);
+        Ok(Present::Done)
+    }
+}
+
 struct State {
+    #[cfg(all(feature = "composition", target_os = "linux"))]
+    instance: Instance,
+    #[cfg(all(feature = "composition", target_os = "linux"))]
+    adapter: Adapter,
+    #[cfg(all(feature = "composition", target_os = "linux"))]
+    font_revision: u64,
     presentation: Option<Presentation>,
     format: TextureFormat,
     lost: Arc<AtomicBool>,
@@ -327,6 +362,12 @@ impl State {
         });
         let painter = Painter::new(device, queue, format, storage, fonts)?;
         Ok(Self {
+            #[cfg(all(feature = "composition", target_os = "linux"))]
+            instance,
+            #[cfg(all(feature = "composition", target_os = "linux"))]
+            adapter,
+            #[cfg(all(feature = "composition", target_os = "linux"))]
+            font_revision: 0,
             presentation,
             format,
             painter,

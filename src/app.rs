@@ -263,6 +263,13 @@ impl App {
             for op in if after { foreground } else { base } {
                 op.emit(id, n, target);
             }
+            #[cfg(all(feature = "composition", not(target_os = "android")))]
+            if !after
+                && n.native_layer.is_some()
+                && crate::native::composition::visible(n, self.scale)
+            {
+                target.native_layer(id);
+            }
             if !after
                 && native
                 && let Some(field) = tree.field(id)

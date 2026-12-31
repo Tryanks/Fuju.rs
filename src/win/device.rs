@@ -1,4 +1,6 @@
 use super::text::Shaper;
+#[cfg(feature = "composition")]
+pub(crate) mod composition;
 use crate::{
     Color, Scene, Size,
     instances::{
@@ -515,7 +517,10 @@ impl Renderer {
     }
 
     fn open(hwnd: HWND) -> Result<Self> {
-        let gpu = Self::device()?;
+        Self::with_window(hwnd, Self::device()?)
+    }
+
+    fn with_window(hwnd: HWND, gpu: Gpu) -> Result<Self> {
         let spec = DXGI_SWAP_CHAIN_DESC1 {
             Width: 1,
             Height: 1,
@@ -554,6 +559,29 @@ impl Renderer {
             instances: Instances::default(),
             thread: PhantomData,
         })
+    }
+
+    pub(crate) fn removed(&self) -> bool {
+        unsafe { self.gpu.device.GetDeviceRemovedReason().is_err() }
+    }
+
+    pub(crate) fn recreate(
+        &mut self,
+        window: &winit::window::Window,
+        fonts: super::Fonts,
+    ) -> std::result::Result<(), String> {
+        use raw_window_handle::HasWindowHandle;
+        // Flip chains cannot share one HWND, even during replacement. Flush
+        // deferred destruction before creating the new device and chain.
+        let handle = window.window_handle().map_err(|e| e.to_string())?.as_raw();
+        self.chain = None;
+        unsafe {
+            self.gpu.context.ClearState();
+            self.gpu.context.Flush();
+            *self = Self::new(handle)?;
+        }
+        self.set_fonts(fonts);
+        Ok(())
     }
 
     /// Redraw the current back buffer from the logical scene and present it.
@@ -644,8 +672,8 @@ impl Renderer {
         crate::instances::straight(w, h, pixels, true)
     }
 
-    fn readback(&mut self, clear: Color, w: u32, h: u32) -> Result<Vec<u8>> {
-        let desc = D3D11_TEXTURE2D_DESC {
+    fn target_desc(w: u32, h: u32) -> D3D11_TEXTURE2D_DESC {
+        D3D11_TEXTURE2D_DESC {
             Width: w,
             Height: h,
             MipLevels: 1,
@@ -655,7 +683,11 @@ impl Renderer {
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
             ..Default::default()
-        };
+        }
+    }
+
+    fn readback(&mut self, clear: Color, w: u32, h: u32) -> Result<Vec<u8>> {
+        let desc = Self::target_desc(w, h);
         let mut target = None;
         unsafe {
             self.gpu

@@ -57,6 +57,7 @@ The draft belongs to the open branch. To keep the draft when the branch closes, 
 | `native` (default) | Window host, platform rendering, font measurement, image decoding and accessibility adapter |
 | `remote-web` | HTTP and WebSocket host with the Fuju.Web v5 JavaScript client. Layout and application code run on the server. |
 | `webview` | Native child web content. Includes `native`. |
+| `composition` | Application-owned native layers on macOS, iOS, Windows and Wayland. Includes `native`. |
 | `svg` | SVG rasterization with `Image::svg` |
 
 macOS and iOS use Metal and Core Text. Windows uses Direct3D 11 and DirectWrite. Linux and Android use wgpu with WGSL. The remote host has no WebAssembly build step. Headless applications can provide their own `TextSystem` and `PaintTarget`.
@@ -71,6 +72,7 @@ For Apple builds install the matching Xcode SDK. Windows builds use the MSVC too
 - [Rendering, text and image backends](docs/rendering.md)
 - [Remote browser sessions](docs/remote.md)
 - [Embedded web content](docs/webview.md)
+- [Compositing native surfaces inside the UI](docs/composition.md)
 - [iOS application and simulator](docs/ios.md)
 - [Android activity and input](docs/android.md)
 - [Examples](examples) and [regression tests](tests)

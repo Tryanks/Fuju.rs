@@ -1,6 +1,13 @@
 use super::*;
 use std::time::Duration;
 
+pub(super) struct Readback {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
+    pub bgra: bool,
+}
+
 impl Painter {
     pub(super) fn pixels(
         &mut self,
@@ -9,6 +16,17 @@ impl Painter {
         scale: f32,
         format: TextureFormat,
     ) -> Result<crate::Image, String> {
+        let image = self.readback(scene, size, scale, format)?;
+        crate::instances::straight(image.width, image.height, image.bytes, image.bgra)
+    }
+
+    pub(super) fn readback(
+        &mut self,
+        scene: &Scene,
+        size: Size,
+        scale: f32,
+        format: TextureFormat,
+    ) -> Result<Readback, String> {
         let (width, height) = crate::instances::dimensions(size, scale, true)?;
         let limits = self.device.limits();
         let bgra = match format {
@@ -85,6 +103,11 @@ impl Painter {
             bytes.extend_from_slice(&row[..width as usize * 4]);
         }
         staging.unmap();
-        crate::instances::straight(width, height, bytes, bgra)
+        Ok(Readback {
+            width,
+            height,
+            bytes,
+            bgra,
+        })
     }
 }

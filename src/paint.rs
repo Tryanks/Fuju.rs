@@ -411,6 +411,9 @@ pub trait PaintTarget {
     fn begin(&mut self, clear: Color);
     fn draw(&mut self, item: &Draw);
     fn end(&mut self);
+    /// A native client draws above this node's background and below its children.
+    #[cfg(all(feature = "composition", not(target_os = "android")))]
+    fn native_layer(&mut self, _id: NodeId) {}
     fn places_fields(&self) -> bool {
         false
     }

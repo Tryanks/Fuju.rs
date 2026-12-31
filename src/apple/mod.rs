@@ -1,6 +1,8 @@
 //! Native Apple backend. Core Text shapes and rasterizes runs, ImageIO decodes
 //! images, and a CAMetalLayer presents Metal draws on AppKit or UIKit.
 mod bridge;
+#[cfg(feature = "composition")]
+pub(crate) mod composition;
 mod text;
 pub use text::Fonts;
 
@@ -111,7 +113,7 @@ impl Renderer {
         if size.width == 0. || size.height == 0. {
             return Ok(());
         }
-        self.submit(scene, size, scale, false).map(|_| ())
+        self.submit(scene, size, scale, false, None).map(|_| ())
     }
 
     /// Render to an independent target and read back straight-alpha RGBA.
@@ -121,7 +123,7 @@ impl Renderer {
         size: Size,
         scale: f32,
     ) -> Result<Image, String> {
-        let (w, h, bytes) = self.submit(scene, size, scale, true)?;
+        let (w, h, bytes) = self.submit(scene, size, scale, true, None)?;
         straight(w, h, bytes, true)
     }
 
@@ -131,6 +133,7 @@ impl Renderer {
         size: Size,
         scale: f32,
         readback: bool,
+        layer: Option<NonNull<c_void>>,
     ) -> Result<(u32, u32, Vec<u8>), String> {
         let (width, height) = crate::instances::dimensions(size, scale, readback)?;
         if self.shaper.full() {
@@ -188,7 +191,14 @@ impl Renderer {
         };
         // Native code copies the borrowed frame contents before returning and
         // waits for completion when a destination buffer is provided.
-        if !unsafe { fj_metal_submit(device.0.as_ptr(), &frame, out) } {
+        if !unsafe {
+            fj_metal_submit(
+                device.0.as_ptr(),
+                &frame,
+                out,
+                layer.map_or(ptr::null_mut(), NonNull::as_ptr),
+            )
+        } {
             self.atlas = Atlas::new();
             return Err("Metal could not submit the frame".into());
         }
