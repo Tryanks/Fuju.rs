@@ -1,0 +1,310 @@
+use crate::{
+    ui::{Node, Tree, TreeRef},
+    *,
+};
+use std::ops::Range;
+mod layout;
+mod route;
+
+/// A mounted window's UI runtime. Headless and native hosts use the same entry points.
+pub struct App {
+    rt: Runtime,
+    pub(crate) tree: TreeRef,
+    fonts: Box<dyn TextSystem>,
+    size: Size,
+    scale: f32,
+    focus: Option<NodeId>,
+    hover: Option<NodeId>,
+    pressed: Option<NodeId>,
+    clipboard: Option<String>,
+    focus_stack: Vec<(NodeId, Option<NodeId>)>,
+    clear: Color,
+    window_focused: bool,
+}
+impl App {
+    pub fn new(build: impl FnOnce(&mut Ui)) -> Self {
+        let mut rt = Runtime::new();
+        let scope = rt.root();
+        let tree = Tree::new(scope);
+        let parent = tree.borrow().root;
+        build(&mut Ui {
+            rt: &mut rt,
+            scope,
+            tree: tree.clone(),
+            parent,
+        });
+        Self {
+            rt,
+            tree,
+            fonts: Box::new(TestFonts),
+            size: Size::new(800., 600.),
+            scale: 1.,
+            focus: None,
+            hover: None,
+            pressed: None,
+            clipboard: None,
+            focus_stack: vec![],
+            clear: Color::WHITE,
+            window_focused: true,
+        }
+    }
+    pub fn set_text_system(&mut self, fonts: impl TextSystem + 'static) {
+        self.fonts = Box::new(fonts);
+        let mut t = self.tree.borrow_mut();
+        for n in t.nodes.values_mut() {
+            n.dirty = true;
+            n.redraw = true;
+            n.text_width = f32::NAN
+        }
+        t.layout_dirty = true;
+        t.changed = true;
+    }
+    #[cfg(feature = "native")]
+    pub(crate) fn mark_failed(&mut self) {
+        self.rt.mark_failed()
+    }
+    pub fn set_clear(&mut self, c: Color) {
+        self.clear = c;
+        self.tree.borrow_mut().changed = true
+    }
+    pub fn set_waker(&mut self, f: impl Fn() + Send + Sync + 'static) {
+        self.rt.set_waker(f)
+    }
+    pub fn resize(&mut self, size: Size, scale: f32) {
+        if !size.width.is_finite() || !size.height.is_finite() || scale <= 0. || !scale.is_finite()
+        {
+            return;
+        }
+        let mut t = self.tree.borrow_mut();
+        if size != self.size {
+            self.size = size;
+            t.layout_dirty = true;
+            t.changed = true
+        }
+        if scale != self.scale {
+            self.scale = scale;
+            t.changed = true
+        }
+    }
+    pub fn size(&self) -> Size {
+        self.size
+    }
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+    pub fn update<R>(&mut self, f: impl FnOnce(&mut Cx) -> R) -> R {
+        self.rt.flush();
+        let result = self.rt.run(self.rt.root(), f);
+        self.flush();
+        result
+    }
+    pub fn peek<R>(&self, f: impl FnOnce(&Rx) -> R) -> R {
+        self.rt.peek(f)
+    }
+    pub fn needs_frame(&self) -> bool {
+        self.rt.has_pending() || self.tree.borrow().changed || self.tree.borrow().timeline.active()
+    }
+    pub fn tick(&mut self) {
+        let dt = self.tree.borrow_mut().timeline.tick();
+        self.advance(dt)
+    }
+    pub fn advance(&mut self, dt: std::time::Duration) {
+        self.tree.borrow_mut().timeline.advance(&mut self.rt, dt);
+        self.flush()
+    }
+    pub fn flush(&mut self) {
+        for _ in 0..32 {
+            self.rt.flush();
+            if !self.tree.borrow().changed {
+                break;
+            }
+            {
+                let mut t = self.tree.borrow_mut();
+                if t.layout_dirty || t.structure {
+                    t.compute(self.fonts.as_ref(), self.size)
+                }
+                t.place_all(self.fonts.as_ref(), self.size);
+            }
+            if !ui::refresh_lists(&mut self.rt, &self.tree) && !self.sync_overlays() {
+                break;
+            }
+        }
+        let mut t = self.tree.borrow_mut();
+        let live = |id: &NodeId| {
+            t.nodes
+                .get(*id)
+                .is_some_and(|n| !n.hidden && n.effective_enabled)
+                && t.order.contains(id)
+        };
+        self.pressed = self.pressed.filter(live);
+        self.hover = self.hover.filter(live);
+        let prev = self.focus;
+        self.focus = self.focus.filter(live);
+        if self.focus != prev
+            && let Some(id) = prev
+        {
+            t.change(id, false)
+        }
+    }
+    pub fn paint(&mut self, target: &mut dyn PaintTarget) {
+        self.flush();
+        let mut t = self.tree.borrow_mut();
+        let tree = &mut *t;
+        target.begin(self.clear);
+        let fields = target.places_fields();
+        for &id in &tree.order {
+            let n = &mut tree.nodes[id];
+            if n.viewport.is_empty() || n.effective_opacity <= 0. {
+                continue;
+            }
+            let native = fields && n.editor.is_some();
+            if n.redraw || n.painted_as_field != native {
+                n.rebuild(
+                    self.fonts.as_ref(),
+                    self.window_focused && self.focus == Some(id),
+                    native,
+                );
+                n.painted_as_field = native;
+            }
+            for paint in &n.cache {
+                target.draw(&Draw {
+                    node: id,
+                    origin: n.world.point(Point::ZERO),
+                    transform: n.world,
+                    clip: n.draw_clip,
+                    opacity: n.effective_opacity,
+                    paint: paint.clone(),
+                })
+            }
+            if native && let Some(field) = n.field() {
+                target.field(id, &field)
+            }
+        }
+        target.end();
+        tree.changed = false;
+    }
+    pub fn scene(&mut self) -> Scene {
+        let mut scene = Scene::default();
+        self.paint(&mut scene);
+        scene
+    }
+    pub fn find(&self, key: &str) -> Option<NodeId> {
+        self.tree
+            .borrow()
+            .nodes
+            .iter()
+            .find_map(|(id, n)| (n.key == key).then_some(id))
+    }
+    pub fn bounds(&self, id: NodeId) -> Option<Rect> {
+        self.tree.borrow().nodes.get(id).map(|n| n.bounds)
+    }
+    pub fn scroll_offset(&self, id: NodeId) -> Option<Point> {
+        self.tree.borrow().nodes.get(id).map(|n| n.scroll)
+    }
+    pub fn scroll_to(&mut self, id: NodeId, p: Point) {
+        let mut t = self.tree.borrow_mut();
+        if let Some(n) = t.nodes.get_mut(id)
+            && n.scrollable
+        {
+            n.scroll = p;
+            t.changed = true
+        }
+    }
+    pub fn focused(&self) -> Option<NodeId> {
+        self.focus
+    }
+    pub fn field(&self, id: NodeId) -> Option<Field> {
+        self.tree.borrow().nodes.get(id)?.field()
+    }
+    pub fn edit(&mut self, id: NodeId, text: String, selection: Range<usize>) -> bool {
+        self.flush();
+        if !text.is_char_boundary(selection.start) || !text.is_char_boundary(selection.end) {
+            return false;
+        }
+        let mut t = self.tree.borrow_mut();
+        if !t.order.contains(&id) {
+            return false;
+        }
+        let n = &mut t.nodes[id];
+        let Some((editor, value)) = n.editor.as_mut().zip(n.value) else {
+            return false;
+        };
+        if !n.effective_enabled || (!editor.multiline && text.contains(['\r', '\n'])) {
+            return false;
+        }
+        editor.sync(&text);
+        editor.select(selection.start, selection.end);
+        self.rt.run(n.scope, |cx| value.set(cx, text));
+        t.change(id, true);
+        drop(t);
+        self.flush();
+        true
+    }
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.clipboard.take()
+    }
+    pub fn caret(&self) -> Option<Rect> {
+        let t = self.tree.borrow();
+        let n = t.nodes.get(self.focus?)?;
+        let r = if let Some(e) = &n.editor {
+            n.text_layout
+                .caret(e.presented_caret())
+                .offset(n.padding - e.offset)
+        } else {
+            n.custom.as_ref()?.caret()?
+        };
+        Some(n.world.bounds(r))
+    }
+    pub fn semantics(&self) -> Vec<SemanticNode> {
+        let t = self.tree.borrow();
+        t.order
+            .iter()
+            .map(|&id| {
+                let n = &t.nodes[id];
+                let mut parent = n.parent;
+                while let Some(p) = parent
+                    && t.nodes[p].fragment
+                {
+                    parent = t.nodes[p].parent
+                }
+                let name = if !n.name.is_empty() {
+                    n.name.clone()
+                } else if n.role == Role::Text {
+                    n.text.as_deref().unwrap_or_default().into()
+                } else {
+                    n.placeholder.clone()
+                };
+                SemanticNode {
+                    id,
+                    parent,
+                    role: n.role,
+                    name,
+                    bounds: n.bounds,
+                    disabled: !n.effective_enabled,
+                    focused: self.focus == Some(id),
+                    selected: n.selected,
+                    focusable: n.focusable,
+                }
+            })
+            .collect()
+    }
+}
+impl Node {
+    fn field(&self) -> Option<Field> {
+        let e = self.editor.as_ref()?;
+        Some(Field {
+            disabled: !self.effective_enabled,
+            clip: self.viewport,
+            opacity: self.effective_opacity,
+            text: e.text().to_owned(),
+            selection: e.selection(),
+            bounds: self
+                .world
+                .bounds(Rect::from(self.content_size).offset(self.padding)),
+            multiline: e.multiline,
+            placeholder: self.placeholder.clone(),
+            font: self.inherited_font.clone(),
+            color: self.inherited_color,
+        })
+    }
+}

@@ -1,0 +1,459 @@
+use super::*;
+
+impl Event {
+    fn local(&self, world: Affine) -> Self {
+        let map = |p| world.inverse().unwrap_or_default().point(p);
+        match *self {
+            Self::PointerDown {
+                position,
+                button,
+                modifiers,
+            } => Self::PointerDown {
+                position: map(position),
+                button,
+                modifiers,
+            },
+            Self::PointerUp {
+                position,
+                button,
+                modifiers,
+            } => Self::PointerUp {
+                position: map(position),
+                button,
+                modifiers,
+            },
+            Self::PointerMove(p) => Self::PointerMove(map(p)),
+            Self::Scroll { position, delta } => Self::Scroll {
+                position: map(position),
+                delta,
+            },
+            _ => self.clone(),
+        }
+    }
+}
+impl App {
+    pub(super) fn sync_overlays(&mut self) -> bool {
+        let current: Vec<_> = {
+            let t = self.tree.borrow();
+            t.overlays
+                .iter()
+                .filter(|id| t.order.contains(id))
+                .copied()
+                .collect()
+        };
+        let common = current
+            .iter()
+            .zip(&self.focus_stack)
+            .take_while(|(a, (b, _))| *a == b)
+            .count();
+        if common == current.len() && common == self.focus_stack.len() {
+            return false;
+        }
+        self.cancel_press();
+        let mut next = self.focus;
+        while self.focus_stack.len() > common {
+            next = self.focus_stack.pop().unwrap().1
+        }
+        for &popup in &current[common..] {
+            self.focus_stack.push((popup, next));
+            let t = self.tree.borrow();
+            next = t
+                .order
+                .iter()
+                .copied()
+                .find(|id| {
+                    let n = &t.nodes[*id];
+                    n.focusable && n.effective_enabled && self.path(Some(*id)).contains(&popup)
+                })
+                .or(Some(popup));
+        }
+        self.focus_inner(next.filter(|id| self.available(*id)));
+        true
+    }
+    fn in_scope(&self, id: NodeId) -> bool {
+        self.focus_stack
+            .last()
+            .is_none_or(|&(scope, _)| self.path(Some(id)).contains(&scope))
+    }
+    fn dismiss(&mut self) -> bool {
+        let Some(&(id, _)) = self.focus_stack.last() else {
+            return false;
+        };
+        let t = self.tree.borrow();
+        let n = &t.nodes[id];
+        self.rt
+            .run(n.scope, |cx| n.overlay.unwrap().open.set(cx, false))
+    }
+    /// Menu and command invocations follow the same logical focus chain as keys.
+    pub fn action<A: 'static>(&mut self, action: A) -> bool {
+        self.flush();
+        let root = self.tree.borrow().root;
+        let path = self.path(self.focus.or(Some(root)));
+        let handled = path.into_iter().any(|id| {
+            let mut t = self.tree.borrow_mut();
+            let n = &mut t.nodes[id];
+            self.rt
+                .run(n.scope, |cx| n.actions.iter_mut().any(|f| f(cx, &action)))
+        });
+        self.flush();
+        handled
+    }
+    fn path(&self, mut node: Option<NodeId>) -> Vec<NodeId> {
+        let tree = self.tree.borrow();
+        let mut ids = vec![];
+        while let Some(id) = node {
+            let Some(n) = tree.nodes.get(id) else { break };
+            if !n.fragment {
+                ids.push(id)
+            }
+            if n.overlay.is_some() {
+                break;
+            }
+            node = n.parent;
+        }
+        ids
+    }
+    pub fn hit_test(&self, p: Point) -> Option<NodeId> {
+        let t = self.tree.borrow();
+        t.order.iter().rev().copied().find(|&id| {
+            let n = &t.nodes[id];
+            n.viewport.contains(p)
+                && n.world
+                    .inverse()
+                    .is_some_and(|inv| Rect::from(n.local_size).contains(inv.point(p)))
+        })
+    }
+    fn available(&self, id: NodeId) -> bool {
+        let t = self.tree.borrow();
+        t.nodes.get(id).is_some_and(|n| n.effective_enabled) && t.order.contains(&id)
+    }
+    fn interaction(&mut self, id: NodeId) {
+        let mut t = self.tree.borrow_mut();
+        let Some(n) = t.nodes.get_mut(id) else { return };
+        n.pressed = self.pressed == Some(id);
+        if let Some(state) = n.interaction {
+            let value = Interaction {
+                hovered: n.hover,
+                pressed: n.pressed,
+                focused: self.window_focused && self.focus == Some(id),
+            };
+            self.rt.run(n.scope, |cx| state.set(cx, value));
+        }
+        if n.hot.is_some() || n.active.is_some() || n.editor.is_some() {
+            t.change(id, false)
+        } else {
+            t.changed = true
+        }
+    }
+    fn send(&mut self, id: NodeId, event: &Event, capture: bool) -> bool {
+        let mut tree = self.tree.borrow_mut();
+        let Some(n) = tree.nodes.get_mut(id) else {
+            return false;
+        };
+        if !n.effective_enabled
+            && !matches!(
+                event,
+                Event::Focus(false) | Event::Hover(false) | Event::PointerCancel
+            )
+        {
+            return false;
+        }
+        let mut inv = Invalidate::default();
+        let handled = self.rt.run(n.scope, |cx| {
+            let event = event.local(n.world);
+            if capture {
+                return n.capture.iter_mut().any(|f| f(cx, &event));
+            }
+            if n.events.iter_mut().any(|f| f(cx, &event)) {
+                return true;
+            }
+            if n.custom
+                .as_mut()
+                .is_some_and(|el| el.event(cx, &event, &mut inv))
+            {
+                return true;
+            }
+            if let Some(editor) = &mut n.editor {
+                if matches!(event, Event::PointerMove(_)) && self.pressed != Some(id) {
+                    return false;
+                }
+                let event = event.local(Affine::translate(n.padding.x, n.padding.y));
+                let composing = editor.composition.is_some();
+                let consumed = editor.handle(&event, &n.text_layout, &mut self.clipboard);
+                if consumed || composing != editor.composition.is_some() {
+                    if let Some(value) = n.value
+                        && n.text.as_deref() != Some(editor.text())
+                    {
+                        value.set(cx, editor.text().to_owned());
+                    }
+                    inv.layout()
+                }
+                if consumed {
+                    return true;
+                }
+            }
+            if let Event::Scroll { delta, .. } = event
+                && n.scrollable
+            {
+                let mut next = n.scroll + delta;
+                next.x = next.x.clamp(0., n.scroll_max.x);
+                next.y = next.y.clamp(0., n.scroll_max.y);
+                if n.scroll != next {
+                    n.scroll = next;
+                    inv.paint()
+                }
+                return true;
+            }
+            false
+        });
+        if inv.paint {
+            tree.change(id, inv.layout)
+        }
+        handled
+    }
+    fn route(&mut self, path: &[NodeId], event: &Event) -> bool {
+        path.iter().rev().any(|&id| self.send(id, event, true))
+            || path.iter().any(|&id| self.send(id, event, false))
+    }
+    fn set_hover(&mut self, next: Option<NodeId>) {
+        if self.hover == next {
+            return;
+        }
+        let old = self.path(self.hover);
+        let new = self.path(next);
+        self.hover = next;
+        for (from, to, value) in [(&old, &new, false), (&new, &old, true)] {
+            for &id in from {
+                if to.contains(&id) {
+                    continue;
+                }
+                self.tree.borrow_mut().nodes[id].hover = value;
+                self.interaction(id);
+                self.send(id, &Event::Hover(value), false);
+            }
+        }
+    }
+    fn focus_inner(&mut self, next: Option<NodeId>) {
+        if self.focus == next {
+            return;
+        }
+        if let Some(id) = self.focus.take() {
+            self.interaction(id);
+            self.send(id, &Event::Focus(false), false);
+        }
+        if let Some(id) = next {
+            self.focus = Some(id);
+            self.interaction(id);
+            self.send(id, &Event::Focus(true), false);
+            self.reveal(id)
+        }
+    }
+    pub fn focus(&mut self, target: Option<NodeId>) {
+        self.flush();
+        if let Some(id) = target
+            && (!self.in_scope(id)
+                || !self.available(id)
+                || !self.tree.borrow().nodes[id].focusable)
+        {
+            return;
+        }
+        self.focus_inner(target);
+        self.flush()
+    }
+    /// Scroll each containing viewport just far enough to show a descendant.
+    pub fn reveal(&mut self, id: NodeId) {
+        let Some(mut rect) = self.bounds(id) else {
+            return;
+        };
+        let path = self.path(Some(id));
+        let mut t = self.tree.borrow_mut();
+        for &parent in path.iter().skip(1) {
+            let n = &mut t.nodes[parent];
+            if !n.scrollable {
+                continue;
+            }
+            let Some(inv) = n.world.inverse() else {
+                continue;
+            };
+            let local = inv.bounds(rect);
+            let delta = Point::new(
+                (local.right() - n.local_size.width).max(0.).min(local.x),
+                (local.bottom() - n.local_size.height).max(0.).min(local.y),
+            );
+            let old = n.scroll;
+            n.scroll = Point::new(
+                (old.x + delta.x).clamp(0., n.scroll_max.x),
+                (old.y + delta.y).clamp(0., n.scroll_max.y),
+            );
+            rect = rect.offset(n.world.point(old) - n.world.point(n.scroll));
+            t.changed |= old != n.scroll;
+        }
+    }
+    pub fn activate(&mut self, id: NodeId) -> bool {
+        self.flush();
+        if !self.available(id) || !self.in_scope(id) {
+            return false;
+        }
+        let handled = self.route(&self.path(Some(id)), &Event::Activate);
+        self.flush();
+        handled
+    }
+    fn tab(&mut self, backwards: bool) -> bool {
+        let t = self.tree.borrow();
+        let order: Vec<_> = t
+            .order
+            .iter()
+            .copied()
+            .filter(|&id| {
+                t.nodes[id].focusable && t.nodes[id].effective_enabled && self.in_scope(id)
+            })
+            .collect();
+        if order.is_empty() {
+            return false;
+        }
+        let len = order.len();
+        let index = order.iter().position(|&id| Some(id) == self.focus);
+        let next = if backwards {
+            (index.unwrap_or(0) + len - 1) % len
+        } else {
+            index.map_or(0, |i| (i + 1) % len)
+        };
+        drop(t);
+        self.focus_inner(Some(order[next]));
+        true
+    }
+    fn cancel_press(&mut self) {
+        if let Some(id) = self.pressed.take() {
+            self.interaction(id);
+            self.send(id, &Event::PointerCancel, false);
+        }
+    }
+    pub fn event(&mut self, event: Event) -> bool {
+        self.flush();
+        let handled = self.dispatch(event);
+        self.flush();
+        handled
+    }
+    fn dispatch(&mut self, event: Event) -> bool {
+        let root = self.tree.borrow().root;
+        let target = match &event {
+            Event::PointerDown { position, .. }
+            | Event::PointerUp { position, .. }
+            | Event::PointerMove(position)
+            | Event::Scroll { position, .. } => {
+                let hit = self
+                    .hit_test(*position)
+                    .filter(|&id| self.available(id) && self.in_scope(id));
+                if hit.is_none() && matches!(event, Event::PointerDown { .. }) && self.dismiss() {
+                    return true;
+                }
+                self.set_hover(hit);
+                hit
+            }
+            Event::PointerLeave => {
+                self.set_hover(None);
+                return false;
+            }
+            Event::PointerCancel => {
+                self.cancel_press();
+                return true;
+            }
+            Event::WindowFocus(value) => {
+                self.window_focused = *value;
+                if !value {
+                    self.set_hover(None);
+                    self.cancel_press()
+                }
+                if let Some(id) = self.focus {
+                    self.interaction(id)
+                }
+                self.focus.or(Some(root))
+            }
+            _ => self
+                .focus
+                .or_else(|| self.focus_stack.last().map(|p| p.0))
+                .or(Some(root)),
+        };
+        let path = self.path(target);
+        match &event {
+            Event::PointerDown {
+                button: Button::Primary,
+                ..
+            } => {
+                self.cancel_press();
+                let focus = path
+                    .iter()
+                    .copied()
+                    .find(|&id| self.tree.borrow().nodes[id].focusable);
+                self.focus_inner(focus.or_else(|| self.focus_stack.last().map(|a| a.0)));
+                self.pressed = path
+                    .iter()
+                    .copied()
+                    .find(|&id| {
+                        let t = self.tree.borrow();
+                        let n = &t.nodes[id];
+                        n.clickable
+                            || n.editor.is_some()
+                            || n.custom.is_some()
+                            || n.active.is_some()
+                            || n.interaction.is_some()
+                    })
+                    .or(target);
+                if let Some(id) = self.pressed {
+                    self.interaction(id)
+                }
+                self.route(&path, &event)
+            }
+            Event::PointerMove(_) if self.pressed.is_some() => {
+                self.route(&self.path(self.pressed), &event)
+            }
+            Event::PointerUp {
+                button: Button::Primary,
+                ..
+            } => {
+                let Some(id) = self.pressed.take() else {
+                    return self.route(&path, &event);
+                };
+                self.interaction(id);
+                let captured = self.path(Some(id));
+                let handled = self.route(&captured, &event);
+                if !handled
+                    && path.contains(&id)
+                    && captured
+                        .iter()
+                        .any(|&i| self.tree.borrow().nodes[i].clickable)
+                {
+                    return self.route(&captured, &Event::Activate);
+                }
+                handled
+            }
+            Event::Key {
+                key,
+                down: true,
+                modifiers,
+                repeat,
+                ..
+            } => {
+                if self.route(&path, &event) {
+                    return true;
+                }
+                if key == "Escape" && self.dismiss() {
+                    return true;
+                }
+                if key == "Tab" && !modifiers.ctrl && !modifiers.meta {
+                    return self.tab(modifiers.shift);
+                }
+                if !repeat
+                    && matches!(key.as_str(), "Enter" | " " | "Space")
+                    && self
+                        .focus
+                        .is_some_and(|id| self.tree.borrow().nodes[id].clickable)
+                {
+                    return self.route(&path, &Event::Activate);
+                }
+                false
+            }
+            _ => self.route(&path, &event),
+        }
+    }
+}

@@ -1,0 +1,180 @@
+use super::*;
+use crate::{Affine, Color, Draw, Image, NodeId, Paint, PaintTarget, Rect};
+use std::io::{Read, Write};
+use tungstenite::client::IntoClientRequest;
+
+fn get(server: &Server, resource: &str) -> String {
+    let mut stream = TcpStream::connect(server.local_addr()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    write!(
+        stream,
+        "GET {resource} HTTP/1.1\r\nHost: {}\r\n\r\n",
+        server.local_addr()
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply
+}
+
+fn receive(ws: &mut WebSocket<TcpStream>, tag: u8) -> Vec<u8> {
+    let msg = ws.read().unwrap().into_data();
+    assert_eq!(msg[0], tag);
+    msg.to_vec()
+}
+
+#[test]
+fn browser_handshake_first_frame_and_reset_after_refusal() {
+    let server = Server::start("127.0.0.1:0", "<Rust>", |ui| {
+        ui.text("Hello");
+    })
+    .unwrap();
+    let (origin, query) = server.url().split_once("/?").unwrap();
+    assert!(get(&server, "/").starts_with("HTTP/1.1 403"));
+    let html = get(&server, &format!("/?{query}"));
+    assert!(html.contains("<title>&lt;Rust&gt;</title>"));
+    for script in ["fuju_domweb.core.js", "fuju_remote.js"] {
+        let name = format!("{script}?{query}");
+        assert!(html.contains(&name));
+        assert!(get(&server, &format!("/{name}")).starts_with("HTTP/1.1 200"));
+    }
+    let url = format!("ws://{}/socket?{query}", server.local_addr());
+    let mut request = url.into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("Origin", origin.parse().unwrap());
+    let stream = TcpStream::connect(server.local_addr()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    let (mut ws, _) = tungstenite::client(request, stream).unwrap();
+    let mut hello = vec![1, 4, 0, 0, 0, 0, 0];
+    for n in [400f64, 200., 800., 400., 2.] {
+        hello.extend(n.to_le_bytes())
+    }
+    ws.send(Message::binary(hello)).unwrap();
+    assert_eq!(receive(&mut ws, 1), [1, 4, 0, 0, 0]);
+    receive(&mut ws, 2);
+    receive(&mut ws, 4);
+    let mut tick = vec![2, 0, 2];
+    tick.extend(1f64.to_le_bytes());
+    tick.extend(2f64.to_le_bytes());
+    tick.push(0);
+    ws.send(Message::binary(tick.clone())).unwrap();
+    let frame = receive(&mut ws, 5);
+    assert_eq!(frame[16], 1);
+    receive(&mut ws, 34);
+    ws.send(Message::binary(vec![3, 1, 0, 0, 0])).unwrap();
+    receive(&mut ws, 4);
+    ws.send(Message::binary(tick)).unwrap();
+    assert_eq!(receive(&mut ws, 5)[16], 1);
+}
+
+fn paint(dom: &mut Dom, items: &[Draw]) -> Vec<Vec<u8>> {
+    dom.begin(Color::WHITE);
+    for item in items {
+        dom.draw(item)
+    }
+    dom.end();
+    dom.messages.drain(..).map(|m| m.0).collect()
+}
+
+#[test]
+fn same_order_updates_only_changed_content_and_releases_unused_bitmaps() {
+    let mut dom = Dom::default();
+    dom.size = Size::new(120., 72.);
+    let rect = Rect::new(0.1, 0.25, 20., 30.);
+    let draw = Draw {
+        node: NodeId::default(),
+        origin: Point::ZERO,
+        transform: Affine::IDENTITY,
+        clip: dom.size.into(),
+        opacity: 1.,
+        paint: Paint::Quad {
+            rect,
+            color: Color::BLACK,
+            radius: 0.,
+            border: 0.,
+            border_color: Color::WHITE,
+        },
+    };
+    let first = paint(&mut dom, std::slice::from_ref(&draw));
+    assert_eq!(first[0][16], 1); // Reset
+    let same = paint(&mut dom, std::slice::from_ref(&draw));
+    assert_eq!(same[0][21], 5); // RetainNode
+    let image = Image::rgba(1, 1, [255, 128, 0, 128].as_slice()).unwrap();
+    let pic = Draw {
+        paint: Paint::Image {
+            rect,
+            image,
+            radius: 0.,
+        },
+        ..draw.clone()
+    };
+    let mut items = [draw.clone(), pic];
+    let added = paint(&mut dom, &items);
+    assert_eq!(&added[0][20..], [128, 64, 0, 128]);
+    assert_eq!(added[1][21], 3); // BeginNode, reordered
+    items[0].opacity = 0.25;
+    let changed = paint(&mut dom, &items);
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0][21], 24); // KeepNode, with changed child
+    let removed = paint(&mut dom, &items[..1]);
+    assert_eq!(removed[0][21], 6); // DropNode
+    assert_eq!(removed[0][26], 21); // ReleaseBitmap
+}
+
+#[test]
+fn truncated_callbacks_and_unbounded_viewports_are_rejected() {
+    assert!(Input::parse(&[2, 0, 1]).is_err());
+    assert!(Input::parse(&[2, 0, 0, 1, 255, 255, 255, 127]).is_err());
+    assert!(viewport(f64::NAN, 12., 1.).is_err());
+    assert!(viewport(10., 20., 0.).is_err());
+}
+
+#[test]
+fn native_composition_is_private_until_commit_and_stale_edits_are_replayed_by_the_client() {
+    let mut app = App::new(|ui| {
+        let draft = ui.state(String::new());
+        ui.text_field(draft).test_id("input").size(120., 30.);
+    });
+    let mut dom = Dom::default();
+    dom.size = app.size();
+    app.paint(&mut dom);
+    let id = app.find("input").unwrap();
+    let field = dom.fields.id(id).unwrap();
+    let mut report = |app: &mut App, kind: i32, start: i32, number: i32, text: &str| {
+        let inserted: Vec<_> = text.encode_utf16().collect();
+        let cb = Callback {
+            slot: 19,
+            args: vec![
+                field as f64,
+                kind as f64,
+                start as f64,
+                0.,
+                inserted.len() as f64,
+                number as f64,
+                1.,
+            ],
+            strings: if kind == 0 { vec![inserted] } else { vec![] },
+        };
+        let mut out = vec![];
+        dom.fields.report(app, &cb, &mut out).unwrap();
+        out
+    };
+    report(&mut app, 3, 1, 1, "");
+    report(&mut app, 0, 0, 2, "中文");
+    assert_eq!(app.field(id).unwrap().text, "");
+    report(&mut app, 3, 0, 3, "");
+    assert_eq!(app.field(id).unwrap().text, "中文");
+    // The handler cleared the field after the third report. A fourth,
+    // already sent on the old base, must not put the submitted text back.
+    assert!(app.edit(id, String::new(), 0..0));
+    let sent = report(&mut app, 0, 2, 4, "a");
+    assert_eq!(app.field(id).unwrap().text, "");
+    let text = sent.iter().find(|m| m.0[0] == 22).unwrap();
+    assert_eq!(text.0[5..9], 2i32.to_le_bytes());
+    assert_eq!(text.0[9..13], 3i32.to_le_bytes());
+}

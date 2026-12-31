@@ -1,0 +1,81 @@
+# Fuju.rs
+
+Fuju is a retained UI core for Rust applications. Build each branch once with ordinary Rust functions. Bind a property to state and Fuju updates just that property when its inputs change. Applications supply their own controls, visual design and domain model.
+
+This is an independent Rust implementation informed by [Fuju](https://github.com/eimsound/Fuju/tree/55f6b4e5) and the [Fuju.Web DOM client](https://github.com/Tryanks/Fuju.Web/tree/06b1ccf). It builds with Cargo. The repository contains its own shaders, native platform glue and browser assets.
+
+## Run the examples
+
+Use a current stable Rust toolchain. The desktop and browser examples run the [same notes application](examples/shared/mod.rs).
+
+```sh
+cargo run --locked --example desktop
+cargo run --locked --no-default-features --features remote-web --example browser
+cargo run --locked --features webview --example webview
+```
+
+The browser example prints a loopback URL. Open that exact URL, including its temporary token. Each page has independent state. Ctrl+C stops the example.
+
+## Write a view
+
+```rust
+use fuju::prelude::*;
+
+fn details(ui: &mut Ui) {
+    let expanded = ui.state(false);
+    ui.column(|ui| {
+        ui.row(|ui| {
+            ui.text(expanded.select(|open| if *open { "Close" } else { "Details" }));
+        })
+        .name("Toggle details")
+        .padding(12.)
+        .background(Color::hex(0xe5efeb))
+        .hover(Color::hex(0xd1e4dd))
+        .radius(8.)
+        .on_activate(move |cx| expanded.update(cx, |v| *v = !*v));
+
+        ui.show(expanded, |ui| {
+            let draft = ui.state(String::new());
+            ui.text_field(draft).name("Draft").placeholder("Write something");
+            ui.text(draft.select(|s| format!("{} bytes", s.len())));
+        });
+    }).gap(10.).padding(20.);
+}
+
+fn main() -> Result<(), String> {
+    fuju::native::run("Details", details)
+}
+```
+
+The draft belongs to the open branch. To keep the draft when the branch closes, allocate the state next to `expanded` and capture it in a `move` closure.
+
+## Choose a host
+
+| Cargo features | Use |
+| --- | --- |
+| `--no-default-features` | Headless `App`, reactive runtime, layout, editing, input, semantics and custom drawing targets |
+| `native` (default) | Window host, platform rendering, font measurement, image decoding and accessibility adapter |
+| `remote-web` | HTTP and WebSocket host with the Fuju.Web v4 JavaScript client. Layout and application code run on the server. |
+| `webview` | Native child web content. Includes `native`. |
+| `svg` | SVG rasterization with `Image::svg` |
+
+macOS and iOS use Metal and Core Text. Windows uses Direct3D 11 and DirectWrite. Linux and Android use wgpu with WGSL. The remote host has no WebAssembly build step. Headless applications can provide their own `TextSystem` and `PaintTarget`.
+
+For Apple builds install the matching Xcode SDK. Windows builds use the MSVC toolchain and Windows SDK. Linux uses Wayland or X11 and a Vulkan or GLES driver. Install system fonts for the languages the application displays. Linux WebView additionally needs WebKitGTK 4.1. The mobile entry points need an application shell. Android uses NativeActivity and the API 30 image decoder.
+
+## Build on the core
+
+- [State, scopes, asynchronous work and lists](docs/state.md)
+- [Layout, input, custom elements and headless testing](docs/ui.md)
+- [Rendering, text and image backends](docs/rendering.md)
+- [Remote browser sessions](docs/remote.md)
+- [Embedded web content](docs/webview.md)
+- [Examples](examples) and [regression tests](tests)
+
+Use `cargo doc --all-features --no-deps --open` for the API on your platform. Run `cargo test --locked --all-features` and `cargo test --locked --all-features --examples` to check a development build. Browser transport tests open ephemeral loopback sockets. Native renderer tests on Linux require a GPU or a software Vulkan driver.
+
+## Scope
+
+This is an early core with its own API. It does not aim for source compatibility with the C# framework. It provides a text field, focus and activation, scrolling, popups, virtualization, animation and custom elements. Style systems and application controls live in the application. Some host capabilities differ. Native scenes redraw the presentation target in full, remote sessions implement a subset of the v4 protocol, and child WebViews require macOS, iOS, Windows or Linux X11. The mobile shells and distribution packaging belong to the host application.
+
+Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

@@ -1,0 +1,26 @@
+// Apple frameworks are linked only when this target is selected.
+pub fn build() {
+    println!("cargo:rerun-if-changed=src/apple");
+    cc::Build::new()
+        .files(["src/apple/platform.m", "src/apple/metal.m"])
+        .flag("-fobjc-arc")
+        .flag("-fblocks")
+        .compile("fuju_apple");
+    let views = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        "UIKit"
+    } else {
+        "AppKit"
+    };
+    for framework in [
+        "Foundation",
+        "CoreFoundation",
+        "CoreGraphics",
+        "CoreText",
+        "ImageIO",
+        "QuartzCore",
+        "Metal",
+        views,
+    ] {
+        println!("cargo:rustc-link-lib=framework={framework}");
+    }
+}

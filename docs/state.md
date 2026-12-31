@@ -1,0 +1,210 @@
+# State and UI lifetimes
+
+A component can be an ordinary function taking `&mut Ui`. It runs once
+per mount. Fuju remembers the nodes and reruns just the bindings whose
+inputs changed. The examples below each run headlessly with
+`default-features = false`.
+
+## Inputs and callbacks
+
+A property such as `.enabled(...)` accepts a constant, a state handle, a
+read handle or a calculation made with `bind`. Forward such properties as
+`impl Input<bool>`. Use `impl TextInput` for text, including borrowed labels.
+Handlers own their captures and may be `FnMut`.
+
+```rust
+use fuju::prelude::*;
+
+fn action(
+    ui: &mut Ui,
+    label: impl TextInput,
+    enabled: impl Input<bool>,
+    press: impl FnMut(&mut Cx) + 'static,
+) {
+    ui.text(label).enabled(enabled).on_activate(press).test_id("next");
+}
+
+fn main() {
+    let mut app = App::new(|ui| {
+        let page = ui.state(1_u32);
+        let last = ui.memo(move |rx| page.get(rx) == 3);
+
+        ui.row(|ui| {
+            ui.text(bind(move |rx| format!("Page {}", page.get(rx))));
+            action(ui, "Next", bind(move |rx| !last.get(rx)), move |cx| {
+                page.update(cx, |v| *v += 1);
+            });
+        }).gap(8.0);
+    });
+
+    app.flush();
+    let next = app.find("next").unwrap();
+    assert!(app.activate(next));
+    assert!(app.semantics().iter().any(|n| n.name == "Page 2"));
+}
+```
+
+Pass a read-only handle down with `state.read()` and a callback up for
+actions. Pass the writable `State<T>` itself when a child owns the edit,
+as with `ui.text_field(draft)` and a `State<String>`.
+
+### When updates happen
+
+| Context | Operations |
+| --- | --- |
+| `&mut Ui` | Build children, create state, register bindings. Use `ui.peek(...)` for a one-time snapshot. |
+| `&Rx` | Read dependencies for a binding, effect calculation or memo. |
+| `&mut Cx` | Handle an event or inbox delivery. Read and write values, schedule tasks. |
+| `&mut Tx` | Read and write model data inside `cx.batch(...)`. |
+
+Use `.get(rx)` for a `Copy` value, `.cloned(rx)` to own a copy, or
+`.with(rx, |value| ...)` to borrow one for the duration of a callback.
+A calculation follows the values it read on its **latest** run, including
+when it takes a different branch. A projection such as
+`row.select(|r| r.title.clone())` is a calculation for one property.
+`ui.memo(...)` caches a result for multiple consumers and stops propagation
+when the new result compares equal.
+
+The writer sees a change immediately. Reading a dirty memo recomputes it
+on demand, even within the same batch. `set` compares the new value with
+the old one. `update` marks it changed before handing out a mutable
+reference. Returning an error keeps any writes already made.
+
+Bindings apply their initial values when registered. Later changes settle
+during a flush. Structural observers run first, then properties, then
+effects. Within a phase Fuju uses registration order. This lets a parent
+remove a row before its old child bindings run. `ui.effect(compute, apply)`
+tracks reads in `compute` only. Writes by `apply` join the same flush.
+The runtime stops a feedback loop after 100 runs of one observer in a flush.
+
+## Keys and row state
+
+Use `ui.each_by(snapshot, key, build)` for small collections supplied as
+`Vec<T>` snapshots. Keys must be unique. Values compare with `PartialEq`
+or a predicate supplied to `each_by_with`. A retained row receives the
+current value through `Read<T>`.
+
+For edits to a large ordered collection, use `Keyed<K, T>`. Subscribe to a
+particular entry with `rows.item(rx, &key)`, even when the key is currently
+absent. Read the returned handle to observe changes to its value. Reading
+`rows.keys(rx)` or `rows.len(rx)` follows structural changes.
+
+```rust
+use fuju::prelude::*;
+
+struct Thread {
+    title: String,
+}
+
+fn main() {
+    let mut model = None;
+    let mut app = App::new(|ui| {
+        let threads = ui.keyed::<String, Thread>();
+        model = Some(threads);
+        let selected = ui.state(None::<String>);
+
+        ui.list(threads, move |ui, key, item| {
+            let id = key.clone();
+            ui.text(item.select(|t| t.title.clone()))
+                .test_id(key)
+                .height(24.0)
+                .on_activate(move |cx| {
+                    selected.set(cx, Some(id.clone()));
+                });
+        }).estimated_row_height(24.0).overscan(72.0).grow();
+    });
+
+    let threads = model.unwrap();
+    let key = String::from("session-1");
+    app.update(|cx| {
+        threads.insert(cx, key.clone(), Thread { title: "Draft".into() });
+    });
+    let original = app.find(&key).unwrap();
+    app.update(|cx| {
+        cx.batch(|tx| {
+            threads.update(tx, &key, |t| t.title.push_str(" saved"));
+        });
+    });
+    assert_eq!(app.find(&key), Some(original));
+    assert!(app.semantics().iter().any(|n| n.name == "Draft saved"));
+}
+```
+
+- `ui.each` mounts all entries. `ui.list` mounts the viewport and an
+  overscan margin. Give a list a bounded height. It measures mounted rows,
+  estimates the rest and keeps the first visible key in place across
+  edits. With `.follow_tail(true)` it starts at the end and follows new
+  rows until the user scrolls away.
+- Replacing or moving a key preserves the mounted row. Removing and then
+  reinserting the same key creates a new entry, even within a batch.
+- A row that leaves the virtual range loses its local state. Keep durable
+  data in the model. For a hot entry, `rows.or_insert_with(cx, key,
+  |owner| ...)` can create independently tracked fields with
+  `owner.state(value)`. These fields live until the entry is removed.
+- For a selection that should follow a replacement, save the key. To refer
+  to one exact instance, save its handle and use `try_with` or
+  `try_update`. Either returns `Err(Gone)` after the instance is removed.
+
+## Tasks and lifetimes
+
+Calling a helper function leaves the current scope unchanged. `ui.scope`
+creates a child lifetime. A branch built with `ui.show` owns its children
+until the condition becomes false. `.visible(false)` keeps
+the node and its state mounted.
+
+State handles are cheap to copy, stay on their UI thread and never keep
+an owner alive. To deliver a result from a worker, use the weak,
+thread-safe address returned by `ui.inbox` or `cx.inbox`.
+
+```rust
+use fuju::prelude::*;
+
+fn main() {
+    let mut output = None;
+    let mut app = App::new(|ui| {
+        let log = ui.state(String::new());
+        ui.text(log);
+        output = Some(ui.inbox(move |cx, chunk: String| {
+            log.update(cx, |s| s.push_str(&chunk));
+        }));
+    });
+
+    let tx = output.unwrap();
+    std::thread::spawn(move || {
+        tx.send("Hello".into()).unwrap();
+        tx.send(" world".into()).unwrap();
+    }).join().unwrap();
+    app.flush();
+    assert!(app.semantics().iter().any(|n| n.name == "Hello world"));
+}
+```
+
+The join above makes the example deterministic. In an interactive host,
+let the worker run independently. The address wakes the UI loop.
+Messages are delivered in queue order at the start of a flush.
+A closed address returns the message to the sender. Closing the receiver
+also discards undelivered messages.
+
+`ui.task(future)` and `cx.task(future)` poll a local future on the UI
+thread. Use an inbox to apply results. Keep blocking work off that
+thread. Removing a scope drops its pending futures, which can interrupt
+them at any await point. Put work that must survive a row in a longer-lived
+owner, such as the application model.
+
+Normal removal cancels tasks, closes inboxes and disposes child scopes.
+Registered `on_dispose` callbacks run after child cleanup, in reverse
+registration order within each scope. Dropping the app closes the root.
+
+## Errors
+
+A strong read or write through a disposed handle panics in all builds.
+A handle from a different runtime is always a programming error, including
+when used with a weak operation.
+
+A panic escaping a runtime callback marks the runtime as failed and
+continues unwinding to the host. Outstanding addresses close and further
+flushes do no work. Drop the affected runtime. Rust destructors run but
+application cleanup callbacks are skipped. A custom host that catches a
+panic outside the runtime, such as during painting, must also mark the
+affected runtime failed with `Runtime::mark_failed`. This protection relies
+on unwinding. A build configured with `panic = "abort"` exits immediately.

@@ -1,0 +1,434 @@
+//! Serve a Rust UI with the Tryanks.Fuju.Web v4 DOM client. No WebAssembly,
+//! graphics device or native window is needed. The server lays out the tree
+//! with its installed fonts. The browser paints spans and owns text composition.
+//!
+//! ```no_run
+//! let server = fuju::remote::Server::start("127.0.0.1:0", "Example", |ui| {
+//!     ui.text("Hello from Rust");
+//! })?;
+//! println!("{}", server.url());
+//! std::thread::park();
+//! # Ok::<(), std::io::Error>(())
+//! ```
+//!
+//! Each page gets a fresh application. State persists until the socket closes.
+//! Use the URL locally. It contains a temporary access token and the transport
+//! is plain HTTP. This host serves a single surface per page.
+
+mod accessibility;
+mod fields;
+mod frame;
+mod http;
+mod wire;
+
+pub use http::Server;
+use mio::{Events, Interest, Poll, Token, Waker};
+use std::{io, net::TcpStream, sync::Arc, time::Duration};
+use tungstenite::{
+    Error as WsError, Message, WebSocket,
+    protocol::{Role, WebSocketConfig},
+};
+
+use crate::{App, Button, Event, Modifiers, Point, PortableFonts, Size, Ui};
+use accessibility::Mirror;
+use frame::Dom;
+use wire::{Bytes, Callback, Input, VERSION, WINDOW, byte_offset, invalid, viewport};
+
+const SOCKET: Token = Token(0);
+const WAKE: Token = Token(1);
+
+fn serve_page(
+    stream: TcpStream,
+    tail: Vec<u8>,
+    title: &str,
+    build: &impl Fn(&mut Ui),
+) -> io::Result<()> {
+    stream.set_nonblocking(true)?;
+    let mut poll = Poll::new()?;
+    let mut events = Events::with_capacity(4);
+    let mut stream = mio::net::TcpStream::from_std(stream);
+    let mut interest = Interest::READABLE;
+    poll.registry().register(&mut stream, SOCKET, interest)?;
+    let waker = Arc::new(Waker::new(poll.registry(), WAKE)?);
+    let config = WebSocketConfig::default()
+        .read_buffer_size(8192)
+        .max_message_size(Some(131072))
+        .max_frame_size(Some(131072))
+        .max_write_buffer_size(128 * 1024 * 1024);
+    let mut socket = WebSocket::from_partially_read(stream, tail, Role::Server, Some(config));
+    let mut page: Option<Page> = None;
+    loop {
+        if events.iter().any(|e| e.token() == WAKE)
+            && let Some(page) = &mut page
+        {
+            page.request();
+            page.send(&mut socket)?;
+        }
+        // Drain readiness, including an initial message coalesced with Upgrade.
+        loop {
+            let input = match socket.read() {
+                Ok(Message::Binary(bytes)) => Input::parse(&bytes)?,
+                Ok(Message::Close(_)) => {
+                    let _ = socket.flush();
+                    return Ok(());
+                }
+                Ok(Message::Ping(_) | Message::Pong(_)) => continue,
+                Ok(_) => return Err(invalid()),
+                Err(WsError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(io::Error::other(e)),
+            };
+            if let Some(p) = &mut page {
+                if !p.dispatch(input, title)? {
+                    return Ok(());
+                }
+            } else if let Input::Hello(size, scale) = input {
+                page = Some(Page::new(build, title, size, scale, waker.clone()));
+            } else {
+                return Err(invalid());
+            }
+            if let Some(page) = &mut page {
+                page.send(&mut socket)?
+            }
+        }
+        let needed = if pending(socket.flush())? {
+            Interest::READABLE | Interest::WRITABLE
+        } else {
+            Interest::READABLE
+        };
+        if needed != interest {
+            interest = needed;
+            poll.registry()
+                .reregister(socket.get_mut(), SOCKET, interest)?;
+        }
+        let timeout = page.is_none().then_some(Duration::from_secs(8));
+        match poll.poll(&mut events, timeout) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+            Ok(()) if page.is_none() && events.is_empty() => {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            Ok(()) => {}
+        }
+    }
+}
+
+fn pending(r: tungstenite::Result<()>) -> io::Result<bool> {
+    match r {
+        Ok(()) => Ok(false),
+        Err(WsError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => Ok(true),
+        Err(e) => Err(io::Error::other(e)),
+    }
+}
+
+struct Page {
+    app: App,
+    dom: Dom,
+    mirror: Mirror,
+    requested: bool,
+    caret: Option<crate::Rect>,
+    reads: i32,
+    paste: Option<(Option<crate::NodeId>, Vec<u16>)>,
+}
+
+impl Page {
+    fn new(
+        build: &impl Fn(&mut Ui),
+        title: &str,
+        size: Size,
+        scale: f32,
+        waker: Arc<Waker>,
+    ) -> Self {
+        let mut app = App::new(build);
+        app.set_text_system(PortableFonts::default());
+        app.set_waker(move || {
+            let _ = waker.wake();
+        });
+        app.resize(size, scale);
+        let mut dom = Dom::default();
+        dom.size = size;
+        let mut hello = Bytes(vec![1]);
+        hello.short(VERSION);
+        hello.short(0);
+        dom.messages.push(hello);
+        let mut window = Bytes::message(2, WINDOW);
+        window.byte(1);
+        window.floats([size.width, size.height]);
+        window.string(title);
+        dom.messages.push(window);
+        let mut page = Self {
+            app,
+            dom,
+            mirror: Mirror::default(),
+            requested: false,
+            caret: None,
+            reads: 0,
+            paste: None,
+        };
+        page.request();
+        page
+    }
+    fn send(&mut self, socket: &mut WebSocket<mio::net::TcpStream>) -> io::Result<()> {
+        for bytes in self.dom.messages.drain(..) {
+            // WouldBlock leaves the frame queued in tungstenite.
+            pending(socket.write(Message::Binary(bytes.0.into())))?;
+        }
+        Ok(())
+    }
+    fn request(&mut self) {
+        if self.requested {
+            return;
+        }
+        self.requested = true;
+        let mut msg = Bytes::message(4, WINDOW);
+        msg.float(0.);
+        self.dom.messages.push(msg);
+    }
+    fn present(&mut self, title: &str) {
+        self.app.tick();
+        self.dom.focused = self.app.focused();
+        self.app.paint(&mut self.dom);
+        self.dom
+            .fields
+            .sync_focus(self.app.focused(), &mut self.dom.messages);
+        // Custom editors without a native field use the page's hidden input.
+        let caret = self.app.caret().filter(|_| {
+            self.app
+                .focused()
+                .and_then(|id| self.dom.fields.id(id))
+                .is_none()
+        });
+        if self.caret != caret {
+            self.caret = caret;
+            let mut m = Bytes::message(9, WINDOW);
+            m.byte(caret.is_some().into());
+            m.byte(0);
+            m.rect(caret.unwrap_or_default());
+            self.dom.messages.push(m);
+        }
+        self.mirror.sync(
+            self.app.semantics(),
+            &self.dom.fields,
+            self.dom.size,
+            title,
+            &mut self.dom.messages,
+        );
+    }
+    fn dispatch(&mut self, input: Input, title: &str) -> io::Result<bool> {
+        match input {
+            Input::Hello(..) => return Err(invalid()),
+            Input::Other => {}
+            Input::Clipboard { id, last, units } => {
+                if id == self.reads
+                    && let Some((target, text)) = &mut self.paste
+                {
+                    if text.len() + units.len() > 8 * 1024 * 1024 {
+                        return Err(invalid());
+                    }
+                    text.extend(units);
+                    if last {
+                        if *target == self.app.focused() && !text.is_empty() {
+                            self.app.event(Event::Paste(String::from_utf16_lossy(text)));
+                        }
+                        self.paste = None;
+                    }
+                }
+            }
+            Input::Refused => {
+                self.dom.reset = true;
+                self.request();
+            }
+            Input::Sync(serial) => {
+                // A pointer or Tab may have created a field. Apply the focus
+                // before releasing keys the client has held in the meantime.
+                if self.app.needs_frame() {
+                    self.present(title)
+                }
+                self.dom
+                    .fields
+                    .sync_focus(self.app.focused(), &mut self.dom.messages);
+                self.dom.messages.push(Bytes::message(26, serial));
+            }
+            Input::Callback(c) => {
+                if c.slot == 19 {
+                    self.dom
+                        .fields
+                        .report(&mut self.app, &c, &mut self.dom.messages)?;
+                    self.request();
+                } else if !matches!(c.slot, 0..=6 | 13 | 15) {
+                    return Ok(true);
+                } else if c.args.first() != Some(&f64::from(WINDOW)) {
+                    return Err(invalid());
+                } else if !self.callback(c, title)? {
+                    return Ok(false);
+                }
+            }
+        }
+        if let Some(text) = self.app.take_clipboard() {
+            let mut m = Bytes::message(40, 0);
+            m.byte(0);
+            m.text(&text);
+            self.dom.messages.push(m);
+        }
+        if self.app.needs_frame() {
+            self.request()
+        }
+        Ok(true)
+    }
+
+    fn callback(&mut self, c: Callback, title: &str) -> io::Result<bool> {
+        let a = &c.args;
+        let input = match (c.slot, a.len()) {
+            (0, 2) => {
+                if self.requested {
+                    self.requested = false;
+                    self.present(title);
+                }
+                return Ok(true);
+            }
+            (1, 6) => {
+                let (size, scale) = viewport(a[1], a[2], a[5])?;
+                self.dom.size = size;
+                self.app.resize(size, scale);
+                return Ok(true);
+            }
+            (2, 9) => {
+                let position = Point::new(a[6] as f32, a[7] as f32);
+                let button = match a[4] as i32 {
+                    1 => Button::Primary,
+                    2 => Button::Secondary,
+                    3 => Button::Middle,
+                    x => Button::Other(x as u16),
+                };
+                let modifiers = modifiers(a[8]);
+                match a[1] as i32 {
+                    0 => Event::PointerMove(position),
+                    1 => Event::PointerDown {
+                        position,
+                        button,
+                        modifiers,
+                    },
+                    2 => Event::PointerUp {
+                        position,
+                        button,
+                        modifiers,
+                    },
+                    3 => Event::PointerLeave,
+                    4 => Event::PointerCancel,
+                    _ => return Err(invalid()),
+                }
+            }
+            (3, 8) => {
+                let position = Point::new(a[1] as f32, a[2] as f32);
+                let unit = match a[5] as i32 {
+                    1 => Point::new(16., 16.),
+                    2 => Point::new(self.dom.size.width, self.dom.size.height),
+                    _ => Point::new(1., 1.),
+                };
+                Event::Scroll {
+                    position,
+                    delta: Point::new(a[3] as f32 * unit.x, a[4] as f32 * unit.y),
+                }
+            }
+            (4, 6) if c.strings.len() == 2 => {
+                let key = String::from_utf16_lossy(&c.strings[1]);
+                let modifiers = modifiers(a[4]);
+                // Browser editing keys have already acted locally. Reapplying
+                // them in the Rust editor would delete or insert twice.
+                let primary = modifiers.ctrl || modifiers.meta;
+                let paste = (primary && key.eq_ignore_ascii_case("v"))
+                    || (modifiers.shift && key == "Insert");
+                if let Some(id) = self.app.focused()
+                    && self.dom.fields.id(id).is_some()
+                {
+                    let shortcut = primary
+                        && !matches!(
+                            key.to_ascii_lowercase().as_str(),
+                            "a" | "c"
+                                | "v"
+                                | "x"
+                                | "z"
+                                | "y"
+                                | "backspace"
+                                | "delete"
+                                | "arrowleft"
+                                | "arrowright"
+                                | "arrowup"
+                                | "arrowdown"
+                                | "home"
+                                | "end"
+                        );
+                    let submit = key == "Enter" && self.app.field(id).is_some_and(|f| !f.multiline);
+                    if !(matches!(key.as_str(), "Tab" | "Escape")
+                        || shortcut
+                        || submit
+                        || key.starts_with('F') && key.len() > 1)
+                    {
+                        return Ok(true);
+                    }
+                } else if paste && a[1] == 0. {
+                    self.reads += 1;
+                    self.paste = Some((self.app.focused(), vec![]));
+                    let mut m = Bytes::message(41, self.reads);
+                    m.byte(0);
+                    self.dom.messages.push(m);
+                    return Ok(true);
+                }
+                if primary && a[1] == 0. && key.eq_ignore_ascii_case("x") {
+                    Event::Cut
+                } else if primary && a[1] == 0. && key.eq_ignore_ascii_case("c") {
+                    Event::Copy
+                } else {
+                    Event::Key {
+                        key,
+                        down: a[1] == 0.,
+                        modifiers,
+                        repeat: a[5] != 0.,
+                    }
+                }
+            }
+            (5, 5) if c.strings.len() == 1 => {
+                let text = String::from_utf16_lossy(&c.strings[0]);
+                match a[1] as i32 {
+                    0 => Event::Text(text),
+                    1 | 3 => Event::Preedit {
+                        text: String::new(),
+                        selection: None,
+                    },
+                    2 => {
+                        let s = a[3] as usize;
+                        let end = s.saturating_add(a[4] as usize);
+                        let selection = byte_offset(&text, s)
+                            .zip(byte_offset(&text, end))
+                            .map(|(s, e)| s..e);
+                        Event::Preedit { text, selection }
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            (6, 2) => Event::WindowFocus(a[1] != 0.),
+            (13, 1) => return Ok(false),
+            (15, 5) => {
+                self.mirror
+                    .action(&mut self.app, a[1] as i32, a[2] as i32, a[3] as i32);
+                return Ok(true);
+            }
+            (0..=6 | 13 | 15, _) => return Err(invalid()),
+            _ => return Ok(true),
+        };
+        self.app.event(input);
+        Ok(true)
+    }
+}
+
+fn modifiers(bits: f64) -> Modifiers {
+    let n = bits as u32;
+    Modifiers {
+        shift: n & 1 != 0,
+        ctrl: n & 2 != 0,
+        alt: n & 4 != 0,
+        meta: n & 8 != 0,
+    }
+}
+
+#[cfg(test)]
+mod tests;

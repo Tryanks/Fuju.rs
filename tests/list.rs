@@ -1,0 +1,199 @@
+use fuju::*;
+use std::{cell::Cell, rc::Rc};
+
+fn labels(app: &App) -> Vec<String> {
+    app.semantics()
+        .into_iter()
+        .filter(|n| n.role == Role::Text)
+        .map(|n| n.name)
+        .collect()
+}
+
+#[test]
+fn keyed_children_keep_local_state_until_their_entry_disappears() {
+    let mut source = None;
+    let disposals = Rc::new(Cell::new(0));
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<String, String>();
+        source = Some(rows);
+        let disposals = disposals.clone();
+        ui.column(|ui| {
+            ui.each(rows, move |ui, id, label| {
+                let disposals = disposals.clone();
+                ui.on_dispose(move || disposals.set(disposals.get() + 1));
+                ui.text(label).test_id(id);
+            });
+        });
+    });
+    let rows = source.unwrap();
+    let a = "a".to_owned();
+    app.update(|cx| {
+        rows.insert(cx, a.clone(), "one".into());
+        rows.insert(cx, "b".into(), "two".into());
+        rows.insert_at(cx, 1, "c".into(), "three".into());
+    });
+    assert_eq!(labels(&app), ["one", "three", "two"]);
+    let first = app.find("a").unwrap();
+    app.update(|cx| {
+        rows.insert(cx, a.clone(), "ONE".into());
+        rows.move_to(cx, &a, 2);
+    });
+    assert_eq!(labels(&app), ["three", "two", "ONE"]);
+    assert_eq!(app.find("a"), Some(first));
+    assert_eq!(disposals.get(), 0);
+    app.update(|cx| {
+        rows.remove(cx, &a);
+        rows.insert(cx, a, "fresh".into());
+    });
+    assert_eq!(disposals.get(), 1);
+    assert_ne!(app.find("a"), Some(first));
+    assert_eq!(labels(&app), ["three", "two", "fresh"]);
+}
+
+#[test]
+fn a_reordered_snapshot_refreshes_values_without_rebuilding_the_row() {
+    let mut source = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.state(vec![(1, "first"), (2, "second")]);
+        source = Some(rows);
+        ui.each_by(
+            rows,
+            |r| r.0,
+            |ui, id, row| {
+                ui.text(row.select(|r| r.1)).test_id(id.to_string());
+            },
+        );
+    });
+    app.flush();
+    let second = app.find("2").unwrap();
+    app.update(|cx| {
+        source.unwrap().set(cx, vec![(2, "changed"), (3, "third")]);
+    });
+    assert_eq!(labels(&app), ["changed", "third"]);
+    assert_eq!(app.find("2"), Some(second));
+    assert_eq!(app.find("1"), None);
+}
+
+fn mounted_list(count: usize, follow: bool) -> (App, NodeId, Keyed<usize, f32>) {
+    let mut source = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<usize, f32>();
+        source = Some(rows);
+        ui.list(rows, |ui, key, height| {
+            ui.column(|_| {}).height(height).test_id(key.to_string());
+        })
+        .grow()
+        .estimated_row_height(20.)
+        .overscan(50.)
+        .follow_tail(follow)
+        .test_id("list");
+    });
+    app.resize(Size::new(200., 100.), 1.25);
+    let rows = source.unwrap();
+    app.update(|cx| {
+        for i in 0..count {
+            rows.insert(cx, i, 20.);
+        }
+    });
+    let id = app.find("list").unwrap();
+    (app, id, rows)
+}
+
+#[test]
+fn a_virtual_list_preserves_the_top_visible_key_and_fractional_position() {
+    let (mut app, list, rows) = mounted_list(10_000, false);
+    assert!(app.find("1000").is_none());
+    app.scroll_to(list, Point::new(0., 20002.25));
+    app.flush();
+    let anchor = app.find("1000").unwrap();
+    assert!(app.find("0").is_none());
+    assert_eq!(app.bounds(anchor).unwrap().y, -2.25);
+    app.update(|cx| {
+        rows.insert_at(cx, 0, 10_001, 20.);
+        rows.insert(cx, 999, 36.75);
+    });
+    assert_eq!(app.find("1000"), Some(anchor));
+    assert_eq!(app.bounds(anchor).unwrap().y, -2.25);
+    assert_eq!(app.scroll_offset(list).unwrap().y, 20039.);
+    assert!(
+        app.semantics()
+            .iter()
+            .filter(|n| n.role == Role::ListItem)
+            .count()
+            < 20
+    );
+    app.update(|cx| {
+        rows.move_to(cx, &1000, 1500);
+    });
+    assert_eq!(app.find("1000"), Some(anchor));
+    assert_eq!(app.bounds(anchor).unwrap().y, -2.25);
+}
+
+#[test]
+fn following_the_tail_suspends_on_scroll_and_resumes_at_the_end() {
+    let (mut app, list, rows) = mounted_list(100, true);
+    assert_eq!(app.scroll_offset(list).unwrap().y, 1900.);
+    app.update(|cx| {
+        rows.insert(cx, 100, 50.5);
+    });
+    assert_eq!(app.scroll_offset(list).unwrap().y, 1950.5);
+    assert_eq!(app.bounds(app.find("100").unwrap()).unwrap().bottom(), 100.);
+    app.scroll_to(list, Point::new(0., 1750.));
+    app.flush();
+    app.update(|cx| {
+        rows.insert(cx, 101, 21.);
+    });
+    assert_eq!(app.scroll_offset(list).unwrap().y, 1750.);
+    app.scroll_to(list, Point::new(0., 10000.));
+    app.flush();
+    app.update(|cx| {
+        rows.insert(cx, 102, 30.);
+    });
+    assert_eq!(app.scroll_offset(list).unwrap().y, 2001.5);
+    assert_eq!(app.bounds(app.find("102").unwrap()).unwrap().bottom(), 100.);
+}
+
+#[test]
+fn wheel_scrolling_respects_fractional_gaps_and_padding() {
+    let mut source = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<usize, f32>();
+        source = Some(rows);
+        ui.list(rows, |ui, key, height| {
+            ui.column(|_| {}).height(height).test_id(key.to_string());
+        })
+        .grow()
+        .estimated_row_height(21.5)
+        .overscan(0.)
+        .gap(2.25)
+        .padding(5.5)
+        .test_id("list");
+    });
+    app.resize(Size::new(240., 120.), 1.5);
+    let rows = source.unwrap();
+    app.update(|cx| {
+        for i in 0..100 {
+            rows.insert(cx, i, 21.5);
+        }
+    });
+    let list = app.find("list").unwrap();
+    assert!(app.event(Event::Scroll {
+        position: Point::new(40., 40.),
+        delta: Point::new(0., 475.)
+    }));
+    assert_eq!(app.scroll_offset(list).unwrap().y, 475.);
+    assert_eq!(app.bounds(app.find("20").unwrap()).unwrap().y, 5.5);
+    assert!(app.event(Event::Scroll {
+        position: Point::new(40., 40.),
+        delta: Point::new(0., 5000.)
+    }));
+    let last = app.bounds(app.find("99").unwrap()).unwrap();
+    assert_eq!(last.bottom(), 114.5);
+    app.update(|cx| {
+        for k in 0..100 {
+            rows.remove(cx, &k);
+        }
+    });
+    assert!(app.find("99").is_none());
+    assert_eq!(app.scroll_offset(list), Some(Point::ZERO));
+}

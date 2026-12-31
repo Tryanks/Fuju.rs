@@ -1,0 +1,783 @@
+//! One-shot builders. Each property subscribes only to its own input.
+use crate::*;
+use slotmap::{Key, SlotMap};
+use std::{cell::RefCell, hash::Hash, rc::Rc, sync::Arc};
+use taffy::{
+    Style,
+    prelude::{length, percent},
+};
+slotmap::new_key_type! {pub struct NodeId;}
+impl NodeId {
+    pub fn to_u64(self) -> u64 {
+        self.data().as_ffi()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub min: Size,
+    pub max: Size,
+}
+impl Limits {
+    pub fn constrain(self, s: Size) -> Size {
+        Size::new(
+            s.width.max(self.min.width).min(self.max.width),
+            s.height.max(self.min.height).min(self.max.height),
+        )
+    }
+}
+#[derive(Default)]
+pub struct Invalidate {
+    pub(crate) layout: bool,
+    pub(crate) paint: bool,
+}
+impl Invalidate {
+    pub fn layout(&mut self) {
+        self.layout = true;
+        self.paint = true
+    }
+    pub fn paint(&mut self) {
+        self.paint = true
+    }
+}
+
+/// Local coordinates. A canvas is valid for one paint invocation.
+pub struct Canvas<'a> {
+    pub size: Size,
+    pub fonts: &'a dyn TextSystem,
+    pub(crate) commands: &'a mut Vec<Paint>,
+}
+impl Canvas<'_> {
+    pub fn draw(&mut self, op: Paint) {
+        self.commands.push(op)
+    }
+    pub fn fill(&mut self, rect: Rect, color: Color, radius: f32) {
+        self.draw(Paint::Quad {
+            rect,
+            color,
+            radius,
+            border: 0.,
+            border_color: Color::TRANSPARENT,
+        })
+    }
+    pub fn text(&mut self, baseline: Point, text: impl Into<Arc<str>>, font: Font, color: Color) {
+        let text = text.into();
+        let width = self.fonts.measure(&text, &font).width;
+        self.draw(Paint::Text {
+            origin: baseline,
+            text,
+            font,
+            color,
+            width,
+        })
+    }
+    pub fn path(&mut self, path: Path, color: Color, stroke: f32) {
+        self.draw(Paint::Path {
+            path,
+            color,
+            stroke,
+        })
+    }
+    pub fn image(&mut self, image: Image, rect: Rect, radius: f32) {
+        self.draw(Paint::Image {
+            rect,
+            image,
+            radius,
+        })
+    }
+}
+
+/// A retained application-defined element. Reads in update are tracked.
+/// Paint may be replayed, so keep all state changes outside paint.
+pub trait Element: 'static {
+    fn update(&mut self, _rx: &Rx, _inv: &mut Invalidate) {}
+    fn measure(&mut self, limits: Limits, _fonts: &dyn TextSystem) -> Size {
+        limits.min
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>);
+    fn event(&mut self, _cx: &mut Cx, _event: &Event, _inv: &mut Invalidate) -> bool {
+        false
+    }
+    /// Caret for a custom input client, relative to its top left.
+    fn caret(&self) -> Option<Rect> {
+        None
+    }
+}
+struct Painted<F>(F);
+impl<F: Fn(&mut Canvas<'_>) + 'static> Element for Painted<F> {
+    fn paint(&self, canvas: &mut Canvas<'_>) {
+        (self.0)(canvas)
+    }
+}
+
+pub(crate) type TreeRef = Rc<RefCell<Tree>>;
+pub(crate) type Handler = Box<dyn FnMut(&mut Cx, &Event) -> bool>;
+pub(crate) struct Node {
+    #[cfg(feature = "webview")]
+    pub webview: Option<crate::webview::Mount>,
+    pub overlay: Option<Overlay>,
+    pub list: Option<list::ListState>,
+    pub parent: Option<NodeId>,
+    pub children: Vec<NodeId>,
+    pub layout: taffy::NodeId,
+    pub scope: ScopeId,
+    pub style: Style,
+    pub dirty: bool,
+    pub redraw: bool,
+    pub fragment: bool,
+    pub hidden: bool,
+    pub key: String,
+    pub role: Role,
+    pub name: String,
+    pub enabled: bool,
+    pub focusable: bool,
+    pub selected: bool,
+    pub actions: Vec<ActionHandler>,
+    pub events: Vec<Handler>,
+    pub capture: Vec<Handler>,
+    pub clickable: bool,
+    pub pressed: bool,
+    pub hover: bool,
+    pub clip: bool,
+    pub scrollable: bool,
+    pub scroll: Point,
+    pub scroll_max: Point,
+    pub transform: Affine,
+    pub world: Affine,
+    pub bounds: Rect,
+    pub viewport: Rect,
+    pub draw_clip: Rect,
+    pub color: Option<Color>,
+    pub bg: Color,
+    pub hot: Option<Color>,
+    pub active: Option<Color>,
+    pub opacity: f32,
+    pub border: f32,
+    pub border_color: Color,
+    pub radius: f32,
+    pub shadow: Option<(Point, f32, Color)>,
+    pub text: Option<Arc<str>>,
+    pub font: Option<Font>,
+    pub inherited_font: Font,
+    pub inherited_color: Color,
+    pub wrap: bool,
+    pub text_layout: TextLayout,
+    pub text_width: f32,
+    pub editor: Option<Editor>,
+    pub value: Option<State<String>>,
+    pub placeholder: String,
+    pub image: Option<Image>,
+    pub custom: Option<Box<dyn Element>>,
+    pub cache: Vec<Paint>,
+    pub padding: Point,
+    pub local_size: Size,
+    pub content_size: Size,
+    pub effective_opacity: f32,
+    pub effective_enabled: bool,
+    pub painted_as_field: bool,
+    pub interaction: Option<State<Interaction>>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Interaction {
+    pub hovered: bool,
+    pub pressed: bool,
+    pub focused: bool,
+}
+pub(crate) struct Tree {
+    pub timeline: crate::animation::Timeline,
+    pub nodes: SlotMap<NodeId, Node>,
+    pub root: NodeId,
+    pub layout: taffy::TaffyTree<NodeId>,
+    pub changed: bool,
+    pub structure: bool,
+    pub layout_dirty: bool,
+    pub overlays: Vec<NodeId>,
+    pub order: Vec<NodeId>,
+}
+impl Tree {
+    pub fn new(scope: ScopeId) -> TreeRef {
+        let mut tree = Tree {
+            timeline: Default::default(),
+            nodes: SlotMap::with_key(),
+            root: NodeId::default(),
+            layout: taffy::TaffyTree::new(),
+            changed: true,
+            structure: true,
+            layout_dirty: true,
+            overlays: vec![],
+            order: vec![],
+        };
+        tree.layout.disable_rounding();
+        tree.root = tree.insert(None, scope);
+        Rc::new(RefCell::new(tree))
+    }
+    fn insert(&mut self, parent: Option<NodeId>, scope: ScopeId) -> NodeId {
+        let style = Style {
+            flex_direction: taffy::FlexDirection::Column,
+            flex_shrink: 0.,
+            ..Default::default()
+        };
+        let layout = self.layout.new_leaf(style.clone()).unwrap();
+        let id = self.nodes.insert(Node {
+            #[cfg(feature = "webview")]
+            webview: None,
+            overlay: None,
+            list: None,
+            parent,
+            scope,
+            children: vec![],
+            layout,
+            style,
+            dirty: true,
+            redraw: true,
+            fragment: false,
+            hidden: false,
+            key: String::new(),
+            role: Role::Group,
+            name: String::new(),
+            enabled: true,
+            focusable: false,
+            selected: false,
+            actions: vec![],
+            events: vec![],
+            capture: vec![],
+            clickable: false,
+            pressed: false,
+            hover: false,
+            clip: false,
+            scrollable: false,
+            scroll: Point::ZERO,
+            scroll_max: Point::ZERO,
+            transform: Affine::IDENTITY,
+            world: Affine::IDENTITY,
+            bounds: Rect::default(),
+            viewport: Rect::default(),
+            draw_clip: Rect::default(),
+            color: None,
+            bg: Color::TRANSPARENT,
+            hot: None,
+            active: None,
+            opacity: 1.,
+            border: 0.,
+            border_color: Color::TRANSPARENT,
+            radius: 0.,
+            shadow: None,
+            text: None,
+            font: None,
+            inherited_font: Font::default(),
+            inherited_color: Color::BLACK,
+            wrap: false,
+            text_layout: TextLayout::default(),
+            text_width: f32::NAN,
+            editor: None,
+            value: None,
+            placeholder: String::new(),
+            image: None,
+            custom: None,
+            cache: vec![],
+            padding: Point::ZERO,
+            local_size: Size::default(),
+            content_size: Size::default(),
+            effective_opacity: 1.,
+            effective_enabled: true,
+            painted_as_field: false,
+            interaction: None,
+        });
+        self.layout.set_node_context(layout, Some(id)).unwrap();
+        if let Some(parent) = parent {
+            self.nodes[parent].children.push(id)
+        }
+        self.structure = true;
+        self.changed = true;
+        self.layout_dirty = true;
+        id
+    }
+    pub(crate) fn change(&mut self, id: NodeId, layout: bool) {
+        if let Some(n) = self.nodes.get_mut(id) {
+            n.redraw = true;
+            n.dirty |= layout;
+            self.changed = true;
+            self.layout_dirty |= layout;
+            if layout {
+                n.text_width = f32::NAN
+            }
+        }
+    }
+    fn drop_branch(&mut self, id: NodeId) {
+        if let Some(n) = self.nodes.remove(id) {
+            for child in n.children {
+                self.drop_branch(child)
+            }
+            self.layout.remove(n.layout).unwrap();
+        }
+        self.structure = true;
+        self.changed = true;
+        self.layout_dirty = true;
+    }
+    fn remove(&mut self, id: NodeId) {
+        if let Some(p) = self.nodes[id].parent {
+            self.nodes[p].children.retain(|&v| v != id);
+        }
+        self.drop_branch(id)
+    }
+}
+
+/// The build phase. A nested builder may borrow local variables; stored handlers must own captures.
+pub struct Ui<'a> {
+    pub(crate) rt: &'a mut Runtime,
+    pub(crate) tree: TreeRef,
+    pub(crate) parent: NodeId,
+    pub(crate) scope: ScopeId,
+}
+impl Ui<'_> {
+    pub fn state<T: 'static>(&mut self, v: T) -> State<T> {
+        self.rt.state(self.scope, v)
+    }
+    pub fn keyed<K: Eq + Hash + Clone + 'static, V: 'static>(&mut self) -> Keyed<K, V> {
+        self.rt.keyed(self.scope)
+    }
+    pub fn memo<T: PartialEq + 'static>(&mut self, f: impl Fn(&Rx) -> T + 'static) -> Read<T> {
+        self.rt.memo(self.scope, f)
+    }
+    pub fn effect<T: 'static>(
+        &mut self,
+        f: impl Fn(&Rx) -> T + 'static,
+        apply: impl FnMut(&mut Cx, T) + 'static,
+    ) {
+        self.rt.effect(self.scope, f, apply)
+    }
+    pub fn peek<T>(&self, read: impl FnOnce(&Rx) -> T) -> T {
+        self.rt.peek(read)
+    }
+    pub fn inbox<T: Send + 'static>(&mut self, f: impl FnMut(&mut Cx, T) + 'static) -> Addr<T> {
+        self.rt.inbox(self.scope, f)
+    }
+    pub fn task(&mut self, f: impl Future<Output = ()> + 'static) {
+        self.rt.task(self.scope, f);
+    }
+    pub fn on_dispose(&mut self, f: impl FnOnce() + 'static) {
+        self.rt.on_dispose(self.scope, f)
+    }
+    pub fn scope(&mut self, build: impl FnOnce(&mut Ui)) {
+        let scope = self.rt.child(self.scope);
+        build(&mut Ui {
+            rt: self.rt,
+            tree: self.tree.clone(),
+            scope,
+            parent: self.parent,
+        })
+    }
+    pub(crate) fn add(&mut self) -> View<'_> {
+        let id = self.tree.borrow_mut().insert(Some(self.parent), self.scope);
+        View {
+            tree: self.tree.clone(),
+            id,
+            rt: self.rt,
+            scope: self.scope,
+        }
+    }
+    fn container(&mut self, f: impl FnOnce(&mut Ui)) -> View<'_> {
+        let v = self.add();
+        f(&mut Ui {
+            rt: v.rt,
+            tree: v.tree.clone(),
+            parent: v.id,
+            scope: v.scope,
+        });
+        v
+    }
+    pub fn column(&mut self, f: impl FnOnce(&mut Ui)) -> View<'_> {
+        self.container(f)
+    }
+    pub fn row(&mut self, f: impl FnOnce(&mut Ui)) -> View<'_> {
+        self.container(f)
+            .layout(|s| s.flex_direction = taffy::FlexDirection::Row)
+    }
+    pub fn grid(&mut self, columns: usize, f: impl FnOnce(&mut Ui)) -> View<'_> {
+        self.container(f).layout(|s| {
+            s.display = taffy::Display::Grid;
+            s.grid_template_columns = vec![taffy::prelude::fr(1.); columns.max(1)]
+        })
+    }
+    pub fn stack(&mut self, f: impl FnOnce(&mut Ui)) -> View<'_> {
+        let v = self.grid(1, f);
+        let mut tree = v.tree.borrow_mut();
+        for child in tree.nodes[v.id].children.clone() {
+            tree.nodes[child].style.grid_row = taffy::prelude::line(1);
+            tree.nodes[child].style.grid_column = taffy::prelude::line(1);
+        }
+        drop(tree);
+        v
+    }
+    pub fn scroll(&mut self, f: impl FnOnce(&mut Ui)) -> View<'_> {
+        self.container(f).modify(|n| {
+            n.scrollable = true;
+            n.role = Role::Scroll;
+            n.clip = true;
+            n.style.flex_shrink = 1.;
+            n.style.overflow.y = taffy::Overflow::Scroll;
+            n.style.min_size.height = length(0.);
+        })
+    }
+    pub fn spacer(&mut self) -> View<'_> {
+        self.add().grow()
+    }
+    pub fn text(&mut self, text: impl TextInput) -> View<'_> {
+        let mut v = self.add().role(Role::Text);
+        v.set_text(text);
+        v
+    }
+    pub fn image(&mut self, image: impl Input<Image>) -> View<'_> {
+        self.add()
+            .role(Role::Image)
+            .prop(image, true, |n, v| n.image = Some(v))
+    }
+    pub fn text_field(&mut self, value: State<String>) -> View<'_> {
+        let mut v = self.add().role(Role::TextInput).modify(|n| {
+            n.editor = Some(Editor::default());
+            n.value = Some(value);
+            n.clip = true;
+            n.focusable = true;
+        });
+        v.set_text(value);
+        v
+    }
+    pub fn canvas(&mut self, paint: impl Fn(&mut Canvas<'_>) + 'static) -> View<'_> {
+        self.element(Painted(paint))
+    }
+    pub fn element(&mut self, element: impl Element) -> View<'_> {
+        let v = self.add().modify(|n| n.custom = Some(Box::new(element)));
+        let id = v.id;
+        let tree = v.tree.clone();
+        v.rt.bind(
+            v.scope,
+            bind(move |rx| {
+                let mut t = tree.borrow_mut();
+                let mut inv = Invalidate::default();
+                if let Some(el) = t.nodes.get_mut(id).and_then(|n| n.custom.as_mut()) {
+                    el.update(rx, &mut inv)
+                }
+                if inv.paint || inv.layout {
+                    t.change(id, inv.layout)
+                }
+            }),
+            |()| {},
+        );
+        v
+    }
+    pub fn show(&mut self, visible: impl Input<bool>, mut build: impl FnMut(&mut Ui) + 'static) {
+        let v = self.add().modify(|n| n.fragment = true);
+        let (id, tree, mut branch) = (v.id, v.tree, None);
+        v.rt.structure_input(v.scope, visible, move |rt, show| {
+            if show == branch.is_some() {
+                return;
+            }
+            if show {
+                let scope = rt.child(v.scope);
+                branch = Some(scope);
+                build(&mut Ui {
+                    rt,
+                    tree: tree.clone(),
+                    scope,
+                    parent: id,
+                });
+            } else if let Some(scope) = branch.take() {
+                let children = std::mem::take(&mut tree.borrow_mut().nodes[id].children);
+                for c in children {
+                    tree.borrow_mut().drop_branch(c)
+                }
+                rt.dispose(scope);
+            }
+        })
+    }
+}
+
+pub struct View<'a> {
+    pub(crate) rt: &'a mut Runtime,
+    pub(crate) tree: TreeRef,
+    pub(crate) id: NodeId,
+    pub(crate) scope: ScopeId,
+}
+impl View<'_> {
+    pub fn id(&self) -> NodeId {
+        self.id
+    }
+    pub fn interaction(&mut self) -> Read<Interaction> {
+        let mut t = self.tree.borrow_mut();
+        t.nodes[self.id]
+            .interaction
+            .get_or_insert_with(|| self.rt.state(self.scope, Interaction::default()))
+            .read()
+    }
+    fn modify(self, f: impl FnOnce(&mut Node)) -> Self {
+        f(&mut self.tree.borrow_mut().nodes[self.id]);
+        self
+    }
+    fn prop<T: 'static>(
+        self,
+        value: impl Input<T>,
+        layout: bool,
+        f: impl Fn(&mut Node, T) + 'static,
+    ) -> Self {
+        let (tree, id) = (self.tree.clone(), self.id);
+        self.rt.bind(self.scope, value, move |v| {
+            let mut tree = tree.borrow_mut();
+            if let Some(n) = tree.nodes.get_mut(id) {
+                f(n, v);
+                tree.change(id, layout)
+            }
+        });
+        self
+    }
+    fn set_text(&mut self, text: impl TextInput) {
+        let (tree, id) = (self.tree.clone(), self.id);
+        self.rt.bind_text(self.scope, text, move |s| {
+            let mut tree = tree.borrow_mut();
+            let Some(n) = tree.nodes.get_mut(id) else {
+                return;
+            };
+            if n.text.as_deref() != Some(&s) {
+                if let Some(editor) = n.editor.as_mut() {
+                    editor.sync(&s)
+                }
+                n.text = Some(s.into());
+                tree.change(id, true);
+            }
+        })
+    }
+    pub fn layout(self, f: impl FnOnce(&mut Style)) -> Self {
+        self.modify(|n| f(&mut n.style))
+    }
+    pub fn width(self, w: impl Input<f32>) -> Self {
+        self.prop(w, true, |n, v| n.style.size.width = length(v))
+    }
+    pub fn height(self, h: impl Input<f32>) -> Self {
+        self.prop(h, true, |n, v| n.style.size.height = length(v))
+    }
+    pub fn size(self, w: f32, h: f32) -> Self {
+        self.width(w).height(h)
+    }
+    pub fn fill(self) -> Self {
+        self.layout(|s| {
+            s.size = taffy::Size {
+                width: percent(1.),
+                height: percent(1.),
+            }
+        })
+    }
+    pub fn grow(self) -> Self {
+        self.layout(|s| {
+            s.flex_grow = 1.;
+            s.flex_shrink = 1.;
+            s.flex_basis = length(0.);
+            s.min_size = taffy::Size {
+                width: length(0.),
+                height: length(0.),
+            }
+        })
+    }
+    pub fn gap(self, gap: impl Input<f32>) -> Self {
+        self.prop(gap, true, |n, v| {
+            n.style.gap = taffy::Size {
+                width: length(v),
+                height: length(v),
+            }
+        })
+    }
+    pub fn padding(self, p: impl Input<f32>) -> Self {
+        self.prop(p, true, |n, v| {
+            n.style.padding = taffy::Rect {
+                left: length(v),
+                right: length(v),
+                top: length(v),
+                bottom: length(v),
+            }
+        })
+    }
+    pub fn padding_xy(self, x: f32, y: f32) -> Self {
+        self.layout(|s| {
+            s.padding = taffy::Rect {
+                left: length(x),
+                right: length(x),
+                top: length(y),
+                bottom: length(y),
+            }
+        })
+    }
+    pub fn center(self) -> Self {
+        self.layout(|s| {
+            s.align_items = taffy::AlignItems::CENTER;
+            s.justify_content = taffy::JustifyContent::CENTER
+        })
+    }
+    pub fn position(self, p: impl Input<Point>) -> Self {
+        self.prop(p, true, |n, v| {
+            n.style.position = taffy::Position::Absolute;
+            n.style.inset.left = length(v.x);
+            n.style.inset.top = length(v.y)
+        })
+    }
+    pub fn background(self, c: impl Input<Color>) -> Self {
+        self.prop(c, false, |n, c| n.bg = c)
+    }
+    pub fn hover(self, c: Color) -> Self {
+        self.modify(|n| n.hot = Some(c))
+    }
+    pub fn pressed(self, c: Color) -> Self {
+        self.modify(|n| n.active = Some(c))
+    }
+    pub fn color(self, c: impl Input<Color>) -> Self {
+        self.prop(c, true, |n, c| n.color = Some(c))
+    }
+    pub fn font(self, font: impl Input<Font>) -> Self {
+        self.prop(font, true, |n, f| n.font = Some(f))
+    }
+    pub fn font_size(self, px: impl Input<f32>) -> Self {
+        self.prop(px, true, |n, v| {
+            n.font.get_or_insert_default().size = v.max(0.1)
+        })
+    }
+    pub fn wrap(self) -> Self {
+        self.modify(|n| {
+            n.wrap = true;
+            n.style.flex_shrink = 1.;
+            n.style.min_size.width = length(0.)
+        })
+    }
+    pub fn border(self, w: f32, c: Color) -> Self {
+        self.modify(|n| {
+            n.border = w;
+            n.border_color = c
+        })
+    }
+    pub fn shadow(self, offset: Point, blur: f32, c: Color) -> Self {
+        self.modify(|n| n.shadow = Some((offset, blur, c)))
+    }
+    pub fn radius(self, r: impl Input<f32>) -> Self {
+        self.prop(r, false, |n, v| n.radius = v)
+    }
+    pub fn opacity(self, v: impl Input<f32>) -> Self {
+        self.prop(v, false, |n, v| n.opacity = v.clamp(0., 1.))
+    }
+    pub fn transform(self, m: impl Input<Affine>) -> Self {
+        self.prop(m, false, |n, v| n.transform = v)
+    }
+    pub fn clip(self) -> Self {
+        self.modify(|n| n.clip = true)
+    }
+    pub fn visible(self, v: impl Input<bool>) -> Self {
+        self.prop(v, true, |n, v| n.hidden = !v)
+    }
+    pub fn selected(self, v: impl Input<bool>) -> Self {
+        self.prop(v, false, |n, v| n.selected = v)
+    }
+    pub fn enabled(self, v: impl Input<bool>) -> Self {
+        self.prop(v, false, |n, v| n.enabled = v)
+    }
+    pub fn focusable(self) -> Self {
+        self.modify(|n| n.focusable = true)
+    }
+    pub fn role(self, r: Role) -> Self {
+        self.modify(|n| n.role = r)
+    }
+    pub fn name(self, label: impl TextInput) -> Self {
+        let (tree, id) = (self.tree.clone(), self.id);
+        self.rt.bind_text(self.scope, label, move |v| {
+            let mut tree = tree.borrow_mut();
+            if let Some(n) = tree.nodes.get_mut(id) {
+                n.name = v;
+                tree.change(id, false)
+            }
+        });
+        self
+    }
+    pub fn test_id(self, id: impl Into<String>) -> Self {
+        self.modify(|n| n.key = id.into())
+    }
+    pub fn multiline(self) -> Self {
+        self.wrap().modify(|n| {
+            if let Some(e) = &mut n.editor {
+                e.multiline = true
+            }
+        })
+    }
+    pub fn placeholder(self, s: impl Into<String>) -> Self {
+        self.modify(|n| n.placeholder = s.into())
+    }
+    pub fn on_event(self, f: impl FnMut(&mut Cx, &Event) -> bool + 'static) -> Self {
+        self.modify(|n| n.events.push(Box::new(f)))
+    }
+    pub fn on_capture(self, f: impl FnMut(&mut Cx, &Event) -> bool + 'static) -> Self {
+        self.modify(|n| n.capture.push(Box::new(f)))
+    }
+    pub fn on_activate(self, mut f: impl FnMut(&mut Cx) + 'static) -> Self {
+        self.modify(|n| {
+            n.clickable = true;
+            n.focusable = true;
+            if n.role == Role::Group {
+                n.role = Role::Button
+            }
+        })
+        .on_event(move |cx, e| {
+            if *e == Event::Activate {
+                f(cx);
+                true
+            } else {
+                false
+            }
+        })
+    }
+}
+mod list;
+pub(crate) use list::refresh_lists;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Overlay {
+    pub open: State<bool>,
+    pub anchor: Option<NodeId>,
+}
+pub(crate) type ActionHandler = Box<dyn FnMut(&mut Cx, &dyn std::any::Any) -> bool>;
+impl Ui<'_> {
+    /// A focus scope drawn above ordinary content. Anchor to a live node,
+    /// or pass None for a centered dialog. Escape and outside clicks close it.
+    pub fn popup(
+        &mut self,
+        open: State<bool>,
+        anchor: Option<NodeId>,
+        mut build: impl FnMut(&mut Ui) + 'static,
+    ) {
+        self.show(open, move |ui| {
+            ui.column(|ui| build(ui)).modify(|n| {
+                n.overlay = Some(Overlay { open, anchor });
+                n.style.position = taffy::Position::Absolute;
+                n.style.max_size = taffy::Size {
+                    width: percent(1.),
+                    height: percent(1.),
+                };
+                n.role = Role::Dialog;
+            });
+        })
+    }
+}
+impl View<'_> {
+    /// Register an action on the path from the focused element to the window.
+    pub fn on_action<A: 'static>(
+        self,
+        mut handle: impl FnMut(&mut Cx, &A) -> bool + 'static,
+    ) -> Self {
+        self.modify(|n| {
+            n.actions.push(Box::new(move |cx, a| {
+                a.downcast_ref::<A>().is_some_and(|a| handle(cx, a))
+            }))
+        })
+    }
+    pub fn on_shortcut(
+        self,
+        key: impl Into<String>,
+        mods: Modifiers,
+        mut f: impl FnMut(&mut Cx) + 'static,
+    ) -> Self {
+        let key = key.into();
+        self.on_event(move |cx,event|if matches!(event,Event::Key{key:k,modifiers,down:true,..} if k.eq_ignore_ascii_case(&key)&&*modifiers==mods){f(cx);true}else{false})
+    }
+}

@@ -1,0 +1,60 @@
+# Building with the core
+
+## Mounting and layout
+
+Pass a function taking `&mut Ui` to the host. Ordinary helper functions execute during construction. The function can borrow other stack data while it constructs children. A stored event handler, binding or row template owns its captures.
+
+Use `row`, `column`, `grid` and `stack` for layout. A row arranges children horizontally. A stack overlays direct children in the first grid cell. Use `grow` to take free space, `fill` for the full parent size and `wrap` for wrapping text. A scrolling region needs a bounded height. Use `height` for a fixed viewport or `grow` inside a bounded column. Access the underlying Taffy style with `View::layout`. Layout rounding is disabled. Coordinates, offsets, font sizes and padding are logical pixels.
+
+Call `id()` on the built view to keep a node identifier. It identifies one mounted node in its app. Removing a branch invalidates its identifiers. The host exposes bounds, hit testing, scrolling, focus and semantic information through `App`. Only inspect geometry after a flush. Bounds are window-space axis-aligned rectangles enclosing transformed elements. A clip uses its rectangular window-space enclosure.
+
+## Input
+
+Register `on_capture` for interception and `on_event` for bubbling. A handler returns true to consume its event. Pointer positions arrive in element coordinates. Primary presses capture movement through release or cancellation. An `on_activate` surface is keyboard focusable. Tab and Shift+Tab traverse the current scope. Use `role`, `name`, `selected` and `enabled` to describe the control independently of its drawing. Use `View::interaction()` to read hover, press and focus state for a custom presentation.
+
+Use `on_shortcut` for key combinations. For a menu command, register `on_action::<MyAction>` and send a value through `App::action`. It visits handlers on the focused path until one consumes it. Pointer, keyboard and menu handlers can call the same model methods.
+
+A popup owns an independent focus scope. Call `ui.popup(open, Some(anchor), build)` to align it to the anchor or pass `None` for a centered dialog. The popup keeps its logical parent's font and color and is arranged against the window. It flips above the anchor if needed. The first focusable descendant receives focus. Escape or an outside press closes the popup. Closing restores the previous focus if that element still exists.
+
+## Text
+
+Bind a `State<String>` to `text_field`. The editor owns selection and marked text. Preedit affects the displayed value and caret without changing the model. A commit writes through the state. Selection and composition offsets in the Rust API count UTF-8 bytes. The browser adapter translates the DOM's UTF-16 offsets.
+
+Use `multiline` to wrap lines and insert line breaks with Enter. The built-in editor covers selection, clipboard text, grapheme movement and deletion, undo and redo. It stores a bounded history of text snapshots. Long documents with specialized editing or highlighting can use `TextLayout`, `Editor` and an application element. Hit testing uses grapheme carets. Complex bidirectional selections can require finer geometry than the current per-line selection rectangle.
+
+## A custom element
+
+```rust
+use fuju::prelude::*;
+
+struct Level {
+    source: Read<f32>,
+    value: f32,
+}
+
+impl Element for Level {
+    fn update(&mut self, rx: &Rx, inv: &mut Invalidate) {
+        self.value = self.source.get(rx).clamp(0., 1.);
+        inv.paint();
+    }
+
+    fn measure(&mut self, limits: Limits, _: &dyn TextSystem) -> Size {
+        limits.constrain(Size::new(180., 6.))
+    }
+
+    fn paint(&self, canvas: &mut Canvas<'_>) {
+        let width = canvas.size.width * self.value;
+        canvas.fill(Rect::new(0., 0., width, canvas.size.height), Color::hex(0x25644d), 3.);
+    }
+}
+
+fn meter(ui: &mut Ui, source: Read<f32>) {
+    ui.element(Level { source, value: 0. }).name("Level");
+}
+```
+
+Reads in `update` register dependencies. Call `inv.layout()` instead of `inv.paint()` when the intrinsic size changes. The host can reuse local drawing commands across frames. Keep painting free of state changes. For simple static drawing use `ui.canvas`. For animated values use `ui.animate(source, duration, easing)` and bind the returned read handle. A transition can change target while in motion.
+
+## Headless hosts
+
+Build `App::new`, install a text system, call `resize` and flush. The default `TestFonts` supplies deterministic metrics for tests. Supply the event loop's wake callback with `set_waker`. Deliver input via `event`, background changes via an inbox and synchronous model changes via `update`. When `needs_frame()` is true, call `tick()` and then `paint` or `scene`. In deterministic tests, use `advance(duration)` in place of `tick()`. The scene carries drawing commands and can be inspected without a device. See [the window tests](../tests/window.rs).
