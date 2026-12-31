@@ -46,15 +46,22 @@ impl InputMirror {
             Update::Edit(session, edit) => self.edit(app, session, edit),
             Update::Enter(session) => {
                 app.flush();
-                if self.accepts(app, session) {
-                    for down in [true, false] {
-                        app.event(Event::Key {
-                            key: "Enter".into(),
-                            modifiers: Modifiers::default(),
-                            down,
-                            repeat: false,
-                        });
-                    }
+                if !self.accepts(app, session) {
+                    return;
+                }
+                let Some((id, state)) = &self.current else {
+                    return;
+                };
+                if state.marked.is_some() {
+                    return;
+                }
+                let mut input = KeyInput::press("Enter", Modifiers::default());
+                let key = state.options.effective_return_key(state.multiline);
+                input.ime_action = (key != ReturnKey::Newline).then_some(key);
+                app.key_input(input.clone());
+                if app.focused() == Some(*id) {
+                    input.down = false;
+                    app.key_input(input);
                 }
             }
             #[cfg(target_os = "android")]
@@ -139,6 +146,46 @@ impl InputMirror {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    #[test]
+    fn a_software_action_sees_the_committed_buffer_and_never_inserts_a_newline() {
+        let actions = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let observed = actions.clone();
+        let mut app = App::new(move |ui| {
+            let draft = ui.state(String::new());
+            ui.text_field(draft)
+                .test_id("draft")
+                .multiline()
+                .field_options(FieldOptions {
+                    return_key: ReturnKey::Send,
+                    ..Default::default()
+                })
+                .on_event(move |cx, e| {
+                    if matches!(e, Event::Key { down: true, .. }) {
+                        let action = cx.key_input().unwrap().ime_action;
+                        observed.borrow_mut().push((action, draft.cloned(cx)));
+                    }
+                    false
+                });
+        });
+        let id = app.find("draft").unwrap();
+        app.focus(Some(id));
+        let mut mirror = InputMirror::default();
+        assert!(mirror.refresh(&app));
+        let s = mirror.session;
+        let edit = |mark| Update::Edit(s, TextEdit::buffer_from_utf16("拼".into(), 1, 1, mark));
+        mirror.receive(&mut app, edit(Some(0..1)));
+        mirror.receive(&mut app, Update::Enter(s));
+        mirror.receive(&mut app, edit(None));
+        mirror.receive(&mut app, Update::Enter(s));
+        assert_eq!(
+            &*actions.borrow(),
+            &[(Some(ReturnKey::Send), "拼".to_string())]
+        );
+        assert_eq!(app.field(id).unwrap().text, "拼");
+        app.key_input(KeyInput::press("Enter", Modifiers::default()));
+        assert_eq!(app.field(id).unwrap().text, "拼\n");
+    }
     #[test]
     fn queued_edits_survive_a_round_trip_but_not_a_correction_or_focus_change() {
         let mut app = App::new(|ui| {

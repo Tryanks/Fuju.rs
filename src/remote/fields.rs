@@ -327,7 +327,13 @@ fn style(id: i32, f: &Field, out: &mut Vec<Bytes>) {
         | (if f.options.read_only { 4 } else { 0 })
         | (if f.rtl { 16 } else { 0 })
         | (if f.font.italic { 32 } else { 0 })
-        | (if f.reports_paste { 256 } else { 0 });
+        | (if f.reports_paste { 256 } else { 0 })
+        | (if f.options.allows_autocorrect() {
+            512
+        } else {
+            0
+        })
+        | ((f.options.effective_return_key(f.multiline) as u16) << 10);
     m.short(flags);
     m.int(f.options.max_length.min(i32::MAX as u32) as i32);
     m.short(f.font.weight);

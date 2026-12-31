@@ -547,6 +547,7 @@ impl Session {
                 let input = crate::KeyInput {
                     code: String::from_utf16_lossy(&c.strings[0]),
                     unmodified: None,
+                    ime_action: None,
                     text: (down && !primary && key.chars().count() == 1).then(|| key.clone()),
                     key,
                     modifiers,

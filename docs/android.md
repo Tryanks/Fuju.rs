@@ -65,7 +65,9 @@ The connection sends one edit per Android input batch. Positions in that
 event are UTF-8 byte offsets. A rejected edit, external change or focus
 switch retires the previous connection and its queued edits. Custom
 editors should answer synchronous queries with the new state after each
-edit. An element with only a caret uses the window's basic keyboard path.
+edit. Keep the Java source and Rust library at the same revision. The
+input connection publishes a batch before delivering its [keyboard
+action](ui.md). An element with only a caret uses the window's basic keyboard path.
 
 With the input connection installed, Android 11 and later publish
 `WindowInfo::keyboard` separately. Without the Java source the window

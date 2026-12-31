@@ -13,6 +13,9 @@ pub struct KeyInput {
     /// The logical key without modifiers, where the platform supplies it.
     pub unmodified: Option<String>,
     pub text: Option<String>,
+    /// Set on Enter events synthesized from an explicit input-method action.
+    /// Such an event can run a shortcut but never inserts a newline.
+    pub ime_action: Option<crate::ReturnKey>,
     pub modifiers: Modifiers,
     pub down: bool,
     pub repeat: bool,

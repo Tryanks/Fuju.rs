@@ -221,6 +221,7 @@ fn key_input(event: &winit::event::KeyEvent, modifiers: Modifiers) -> KeyInput {
         key: logical_key(&event.logical_key),
         code,
         unmodified,
+        ime_action: None,
         text: event.text.as_ref().map(ToString::to_string),
         modifiers,
         down: event.state.is_pressed(),

@@ -9,7 +9,7 @@
     const void *owner;
     FjInputChanged changed;
     int64_t session;
-    BOOL multiline;
+    BOOL newline;
     NSUInteger silent;
     CGRect caret;
 }
@@ -77,11 +77,17 @@
 }
 
 - (void)insertText:(NSString *)text {
-    if (!multiline && session && owner &&
+    if (session && owner && !silent &&
         ([text isEqualToString:@"\n"] || [text isEqualToString:@"\r"])) {
-        [self unmarkText];
-        changed(owner, session, NULL);
-        return;
+        if (self.markedTextRange) {
+            [self unmarkText];
+            return;
+        }
+        if (!newline) {
+            [self publish];
+            changed(owner, session, NULL);
+            return;
+        }
     }
     silent++;
     [super insertText:text];
@@ -132,11 +138,11 @@ void *fj_input_create(void *raw, const void *owner, FjInputChanged changed) {
 }
 
 void fj_input_bind(void *peer, int64_t session, const FjInputBuffer *value, int purpose,
-                   bool multiline, bool show) {
+                   int action, bool autocorrect, bool show) {
     FjInput *client = (__bridge FjInput *)peer;
     client->silent++;
     client->session = session;
-    client->multiline = multiline;
+    client->newline = action == 1;
     [client unmarkText];
     if (value) {
         UIKeyboardType type = UIKeyboardTypeDefault;
@@ -147,11 +153,22 @@ void fj_input_bind(void *peer, int64_t session, const FjInputBuffer *value, int 
             case 6: type = UIKeyboardTypeURL; break;
             case 7: type = UIKeyboardTypeWebSearch; break;
         }
-        UIReturnKeyType key = multiline ? UIReturnKeyDefault :
-            (purpose == 7 ? UIReturnKeySearch : UIReturnKeyDone);
+        // UIKit has no Previous label. Keep the action and show Return.
+        UIReturnKeyType key = UIReturnKeyDefault;
+        switch (action) {
+            case 2: key = UIReturnKeyGo; break;
+            case 3: key = UIReturnKeySearch; break;
+            case 4: key = UIReturnKeySend; break;
+            case 5: key = UIReturnKeyNext; break;
+            case 6: key = UIReturnKeyDone; break;
+        }
         BOOL secure = purpose == 2;
+        UITextAutocorrectionType correction = autocorrect
+            ? UITextAutocorrectionTypeYes : UITextAutocorrectionTypeNo;
         BOOL reload = client.keyboardType != type || client.returnKeyType != key
-                   || client.secureTextEntry != secure;
+                   || client.secureTextEntry != secure || client.autocorrectionType != correction;
+        client.autocorrectionType = correction;
+        client.spellCheckingType = autocorrect ? UITextSpellCheckingTypeYes : UITextSpellCheckingTypeNo;
         client.keyboardType = type;
         client.returnKeyType = key;
         if (client.secureTextEntry != secure) client.secureTextEntry = secure;

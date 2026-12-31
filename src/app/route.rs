@@ -416,6 +416,9 @@ impl App {
                     return false;
                 }
                 if let Some(editor) = &mut n.editor {
+                    if cx.key_input().is_some_and(|key| key.ime_action.is_some()) {
+                        return false;
+                    }
                     if matches!(event, Event::PointerMove(_)) && self.pressed != Some(id) {
                         return false;
                     }

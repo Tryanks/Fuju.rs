@@ -39,6 +39,9 @@ the first Metal frame. The check then removes the simulator.
 The native host provides a UIKit text input client for the focused
 editor. Fuju draws the glyphs, selection and caret. UIKit owns the
 keyboard, the current input language and queries for surrounding text.
+Use [FieldOptions](ui.md) to request autocorrection or a named return
+key. UIKit uses the default Return label for Previous and reports the
+requested action to the handler.
 An input method receives the most recent caret rectangle in points.
 
 A custom editor supplies a `TextInputState` through `Element::text_input`,

@@ -33,7 +33,8 @@ unsafe extern "C" {
         session: i64,
         value: *const Buffer,
         purpose: i32,
-        multiline: bool,
+        action: i32,
+        autocorrect: bool,
         show: bool,
     );
     fn fj_input_caret(peer: *mut c_void, x: f32, y: f32, width: f32, height: f32);
@@ -103,7 +104,7 @@ impl Keyboard {
             self.caret = None;
             let Some((id, state)) = &self.mirror.current else {
                 // A null value resigns only our own input client.
-                unsafe { fj_input_bind(self.peer, 0, std::ptr::null(), 0, false, false) };
+                unsafe { fj_input_bind(self.peer, 0, std::ptr::null(), 0, 0, false, false) };
                 return Ok(());
             };
             let (anchor, cursor) = state
@@ -132,7 +133,8 @@ impl Keyboard {
                     self.mirror.session,
                     &value,
                     input::purpose(state.options.purpose),
-                    state.multiline,
+                    state.options.effective_return_key(state.multiline) as i32,
+                    state.options.allows_autocorrect(),
                     previous != Some(*id),
                 );
             }

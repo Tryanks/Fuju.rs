@@ -209,9 +209,10 @@ void fj_input_show(void *raw) {
 }
 
 void fj_input_bind(void *raw, int64_t session, const FjInputBuffer *v,
-                   int32_t purpose, bool multiline, bool show) {
+                   int32_t purpose, int32_t action, bool autocorrect, bool show) {
     FjTextClient *c = (__bridge FjTextClient *)raw;
-    (void)multiline;
+    (void)action;
+    (void)autocorrect;
     BOOL discard = [c hasMarkedText];
     c->session = 0;
     if (discard) [c.inputContext discardMarkedText];

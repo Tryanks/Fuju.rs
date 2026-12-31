@@ -74,6 +74,41 @@ keeps its keys. The remote client [reserves these keys](remote.md#protocol-scope
 before the browser can change a field. To allow local event handlers to
 run but block an ancestor binding or focus traversal, use `block_shortcut`.
 
+The software keyboard has a separate return-key hint. A multiline field
+can offer Send on a phone and keep hardware Enter for line breaks.
+
+```rust
+use fuju::prelude::*;
+
+fn message(ui: &mut Ui) {
+    let draft = ui.state(String::new());
+    ui.text_field(draft).multiline()
+        .field_options(FieldOptions {
+            return_key: ReturnKey::Send,
+            autocorrect: true,
+            ..Default::default()
+        })
+        .on_event(move |cx, e| {
+            if matches!(e, Event::Key { down: true, .. })
+                && cx.key_input().and_then(|k| k.ime_action) == Some(ReturnKey::Send)
+            {
+                println!("{}", draft.cloned(cx));
+                return true;
+            }
+            false
+        });
+}
+```
+
+By default a multiline keyboard inserts a newline. A single-line
+keyboard offers Search for search fields and Done otherwise. On Android
+and iOS explicit actions use the Enter route after committed text arrives.
+A Return used to accept marked text stays with the input method.
+The application decides whether to send, change focus or dismiss the
+keyboard. Password and terminal fields ignore autocorrection. On the
+web, the browser controls the software keyboard and receives the
+`enterkeyhint` attribute. Use a capture shortcut to reserve Enter.
+
 ### Drag and drop
 
 Use `drag_source` to turn a press into a typed drag after movement, or after a touch and hold. The callback returns the value to carry, or `None` to decline. A drag owns that value until release or cancellation, even when the source row scrolls out of a lazy list. A target's `on_drop` receives a borrowed value and the drop point in local coordinates. Return false to pass the drop to an ancestor. Observe `Event::Drag` to draw feedback during enter, over and leave. A mounted source receives `DragFinished` with the result. Escape cancels a drag before it can dismiss a dialog.
