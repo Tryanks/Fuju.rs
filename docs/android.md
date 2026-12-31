@@ -1,7 +1,9 @@
 # Android
 
 The host builds the application as a Rust `cdylib` and packages it with
-an Android SDK and NDK. The crate uses winit's NativeActivity support.
+an Android SDK and NDK. Use API level 30 or later in the NDK linker
+and manifest for the system image decoder. The crate uses winit's
+NativeActivity support.
 Use one Activity and one event loop for a window. The system can destroy
 and replace its native rendering surface while the app remains alive.
 
@@ -73,6 +75,42 @@ With the input connection installed, Android 11 and later publish
 `WindowInfo::keyboard` separately. Without the Java source the window
 still receives hardware keys, but has no surrounding text or composition
 support through an Android input connection.
+
+## Images and files on the clipboard
+
+Include [FujuClipboard.java](../android/core/src/main/java/rs/fuju/FujuClipboard.java)
+from the same core source directory. Preserve its name and methods when
+shrinking the application.
+
+```text
+-keep class rs.fuju.FujuClipboard { *; }
+```
+
+To offer images or files, register the provider in the application's
+manifest, inside `<application>`.
+
+```xml
+<provider
+    android:name="rs.fuju.FujuClipboard"
+    android:authorities="${applicationId}.fuju.clipboard"
+    android:exported="false"
+    android:grantUriPermissions="true" />
+```
+
+`Clipboard::write_files` stages regular files in the private cache.
+`write_png` validates the image with the system decoder. A successful
+copy gives each item a fresh content URI and removes the previous
+staged files. Both methods return false if registration is missing.
+Plain text and HTML work without this provider.
+
+During a paste, `Clipboard::read_documents` enumerates content URIs
+with their MIME types and suggested names. Treat names as display
+labels. To avoid blocking the event loop, move a `ClipboardDocument`
+to a worker and call `read(max_bytes)` there. Read promptly because the
+clipboard grant can expire. `read_encoded_image` is a synchronous
+shortcut for an image up to 32 MiB. See the [Android clipboard
+guide](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste)
+for URI clipboard items.
 
 ## Optional web pages
 

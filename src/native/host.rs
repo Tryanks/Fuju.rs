@@ -257,13 +257,7 @@ impl Host {
                             }
                         }
                         WindowRequest::WriteClipboardPng { png, reply } => {
-                            #[cfg(not(target_os = "android"))]
                             let copied = self.clipboard.write_png(&png);
-                            #[cfg(target_os = "android")]
-                            let copied = {
-                                drop(png);
-                                false
-                            };
                             reply.resolve(&mut s.spec.app, copied);
                         }
                         WindowRequest::WriteClipboard { text, html, reply } => {

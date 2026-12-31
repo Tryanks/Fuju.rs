@@ -161,8 +161,8 @@ if nobody accepts it. The browser uses this route for a native field with
 a paste handler, including pastes made from its context menu.
 
 Use `window.write_clipboard_png(cx, png, done)` to offer encoded PNG
-bytes. The callback receives the host's result. The Android activity
-currently returns false. A browser may require a secure context and a user
+bytes. The callback receives the host's result. Android needs the
+[clipboard provider](android.md#images-and-files-on-the-clipboard). A browser may require a secure context and a user
 gesture, and accepts at most 16 MiB per image through this interface.
 
 ## macOS text input

@@ -30,6 +30,8 @@ use crate::win::{Fonts, Renderer};
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use crate::{PortableFonts as Fonts, gpu::Renderer};
 pub use clipboard::Clipboard;
+#[cfg(target_os = "android")]
+pub use clipboard::ClipboardDocument;
 pub use raw_window_handle;
 mod host;
 pub use host::{NativeEvent, WindowContext, WindowProxy};
