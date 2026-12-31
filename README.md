@@ -77,6 +77,6 @@ Use `cargo doc --all-features --no-deps --open` for the API on your platform. Ru
 
 ## Scope
 
-This is an early core with its own API. It does not aim for source compatibility with the C# framework. It provides a text field, focus and activation, scrolling, popups, virtualization, animation and custom elements. Style systems and application controls live in the application. Some host capabilities differ. Native scenes redraw the presentation target in full, remote sessions implement a subset of the v4 protocol, and child WebViews require macOS, iOS, Windows or Linux X11. The mobile shells and distribution packaging belong to the host application.
+This is an early core with its own API. It does not aim for source compatibility with the C# framework. It provides a text field, focus and activation, scrolling, popups, virtualization, animation and custom elements. Style systems and application controls live in the application. Some host capabilities differ. Native scenes redraw the presentation target in full, remote sessions implement a subset of the v4 protocol, and child WebViews require macOS, iOS, Windows or Linux (X11 and Wayland). The mobile shells and distribution packaging belong to the host application.
 
 Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

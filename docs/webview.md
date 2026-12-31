@@ -37,9 +37,11 @@ HTML value replaces it. Give the node a size or use `.grow()`.
 
 The first time a visible rectangle is available, the host creates the child
 view. Hiding the node or its parent keeps the engine alive. Removing the
-node closes the page. Commands issued before the first mount have no
-effect. Keep a page outside a virtual row if it must remain alive when
-scrolled away.
+node closes the page. Keep a page outside a virtual row if it must remain
+alive when scrolled away. To preload an offscreen page set
+`WebOptions::hidden_size` to a positive size in logical pixels using
+`.web_options(options)`. A request sent before the engine has opened
+returns an error through the event listener.
 
 ## Page events and commands
 
@@ -47,7 +49,24 @@ scrolled away.
 `Message` and `Error` events on the UI thread. Calls from the engine are
 queued. A command handle can be sent to another thread and returns
 `Err(Gone)` when its original scope is gone. It supports `back`, `forward`,
-`reload` and `post_message`.
+`reload`, `stop`, `focus`, `zoom`, `post_message`, `run`, `evaluate` and `capture`.
+
+Wait for `Finished` before requesting a result. For example,
+`handle.evaluate(1, "document.title")` delivers `Evaluated` with request
+number 1 and a JSON value or error. `handle.capture(2)` delivers
+`Captured` with request number 2 and PNG bytes or an error. Requests
+can finish in any order. Use unique numbers for outstanding requests and
+discard them when closing the view. Expressions are synchronous. Use the
+message bridge for promises. Use only application-controlled source with
+`run`, `evaluate` and the initialization script.
+
+Set `WebOptions::user_agent` and `initialization_script` before mounting
+a document. On platforms using Wry, `configure_webview` can adjust the
+engine builder. Replacing a handler takes over its behavior, including
+any navigation restrictions or page callbacks. From a native window
+callback, `host.webviews.engine(id)` borrows the live Wry web view.
+Use the extension traits re-exported under `fuju::webview::wry` for
+platform-specific operations.
 
 With a listener installed, the page can send a string with
 `window.ipc.postMessage("ready")`. The application receives
@@ -71,7 +90,7 @@ returns the error from `native::run`.
 
 ## Placement and platforms
 
-The child view sits above the GPU surface. Its edges follow the transformed
+A native overlay sits above the GPU surface. Its edges follow the transformed
 bounds and round to the nearest device pixel. Hidden, disabled, rotated,
 flipped, translucent or partially clipped pages stay hidden. Native
 children have rectangular bounds. Opening a Fuju popup hides pages outside
@@ -82,9 +101,18 @@ that popup. Hide the page explicitly while custom overlays cover it.
 | macOS and iOS | WKWebView, positioned directly in the parent view |
 | Windows | WebView2, requires the WebView2 Runtime |
 | Linux X11 | WebKitGTK 4.1 with GTK 3. On Debian or Ubuntu install `libwebkit2gtk-4.1-dev` to build. |
-| Linux Wayland | Native child embedding is unavailable. Use an X11 window and X11 GTK display. |
+| Linux Wayland | WebKitGTK 4.1, composited inside the scene. Uses the same build packages as X11. |
 | Android | The NativeActivity host cannot embed a Wry child view. |
 | Remote Web | The native overlay is local to the window and is absent from the remote scene. |
+
+On Wayland, or on X11 with `WebOptions::composited`, the host draws
+WebKit frames as images. The ordinary scene handles clipping, partial
+visibility, transforms, transparency and overlay order. This mode copies
+frames through CPU memory. Use modest viewport sizes. GTK keeps one
+snapshot in flight and forwards pointer, scroll and keyboard events to
+the web view. The input method uses the parent window and the browser's
+caret position. The native overlay restrictions above apply to X11's
+default mode.
 
 A custom native host owns one `WebViews` per window. Call
 `sync(&window, &app)` after painting and `clear()` before destroying the

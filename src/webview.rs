@@ -1,10 +1,28 @@
 //! Native child web views. The `webview` feature adds these methods to
 //! [Ui] and [View]. A host owns one [WebViews] for the lifetime of its window.
-//! Pages are native overlays and need an unclipped, axis-aligned rectangle.
+//! Native overlays need an unclipped, axis-aligned rectangle. On Wayland,
+//! WebKit frames go through the ordinary clip, transform and opacity stack.
 use crate::{Addr, App, Cx, Gone, NodeId, Rect, Role, TextInput, Ui, View};
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 use winit::window::Window;
-use wry::{WebView, WebViewBuilder};
+pub use wry;
+mod desktop;
+#[cfg(target_os = "linux")]
+mod linux;
+mod snapshot;
+use desktop::Page;
+
+type Configure = Rc<dyn for<'a> Fn(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>>;
+/// Options applied before the first navigation. A hidden size permits
+/// loading a background page before it has a visible layout rectangle.
+#[derive(Default, Clone)]
+pub struct WebOptions {
+    pub initialization_script: String,
+    pub user_agent: Option<String>,
+    /// On Linux, draw WebKit into this node. Always enabled on Wayland.
+    pub composited: bool,
+    pub hidden_size: Option<crate::Size>,
+}
 
 /// Native callbacks enter the UI event queue. Treat page messages and
 /// reported URLs as untrusted input, including messages from subframes.
@@ -14,6 +32,16 @@ pub enum WebEvent {
     Started(String),
     Finished(String),
     Title(String),
+    /// A synchronous JavaScript expression returned a JSON value or threw.
+    Evaluated {
+        request: u64,
+        result: Result<serde_json::Value, String>,
+    },
+    /// A PNG of the visible viewport in the browser engine.
+    Captured {
+        request: u64,
+        result: Result<Arc<[u8]>, String>,
+    },
     Message {
         url: String,
         text: String,
@@ -28,6 +56,12 @@ enum Command {
     Back,
     Forward,
     Reload,
+    Stop,
+    Focus(bool),
+    Zoom(f64),
+    Run(String),
+    Evaluate(u64, String),
+    Capture(u64),
     Message { target: String, text: String },
 }
 
@@ -35,6 +69,53 @@ enum Command {
 /// [Gone] means the original node's scope has closed.
 #[derive(Clone)]
 pub struct WebViewHandle(Addr<Command>);
+
+impl Command {
+    fn failed(self, events: &Listeners, error: String) {
+        events.emit(match self {
+            Self::Capture(request) => WebEvent::Captured {
+                request,
+                result: Err(error),
+            },
+            Self::Evaluate(request, _) => WebEvent::Evaluated {
+                request,
+                result: Err(error),
+            },
+            _ => WebEvent::Error(error),
+        });
+    }
+}
+
+fn expression(js: &str) -> String {
+    format!(
+        r#"(() => {{ try {{
+        const v = ({js}
+        );
+        if (v && typeof v.then === "function") throw new Error("Expected a synchronous expression");
+        return JSON.stringify({{ok:true,value:v ?? null}});
+    }} catch (e) {{return JSON.stringify({{ok:false,error:String(e)}});}} }})()"#
+    )
+}
+
+fn evaluated(events: &Listeners, request: u64, response: &str) {
+    let result = (|| {
+        // All engines serialize a JavaScript string once. Its contents
+        // distinguish null from a script failure and retain error text.
+        let json: String =
+            serde_json::from_str(response).map_err(|_| "No script result".to_owned())?;
+        let mut object: serde_json::Value =
+            serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        match object["ok"].as_bool() {
+            Some(true) if object.get("value").is_some() => Ok(object["value"].take()),
+            Some(false) => Err(object["error"]
+                .as_str()
+                .unwrap_or("Script error")
+                .to_owned()),
+            _ => Err("Expression did not produce a JSON value".to_owned()),
+        }
+    })();
+    events.emit(WebEvent::Evaluated { request, result });
+}
 
 impl WebViewHandle {
     fn send(&self, command: Command) -> Result<(), Gone> {
@@ -48,6 +129,28 @@ impl WebViewHandle {
     }
     pub fn reload(&self) -> Result<(), Gone> {
         self.send(Command::Reload)
+    }
+    pub fn stop(&self) -> Result<(), Gone> {
+        self.send(Command::Stop)
+    }
+    /// Give keyboard input to the page or return it to the parent.
+    pub fn focus(&self, page: bool) -> Result<(), Gone> {
+        self.send(Command::Focus(page))
+    }
+    pub fn zoom(&self, factor: f64) -> Result<(), Gone> {
+        self.send(Command::Zoom(factor))
+    }
+    /// Run trusted application code in the current document.
+    pub fn run(&self, script: impl Into<String>) -> Result<(), Gone> {
+        self.send(Command::Run(script.into()))
+    }
+    /// Evaluate a synchronous expression after Finished. The event carries
+    /// this request number. Use post_message for asynchronous page code.
+    pub fn evaluate(&self, request: u64, expression: impl Into<String>) -> Result<(), Gone> {
+        self.send(Command::Evaluate(request, expression.into()))
+    }
+    pub fn capture(&self, request: u64) -> Result<(), Gone> {
+        self.send(Command::Capture(request))
     }
     /// Sends a string using `window.postMessage`. Supply the destination
     /// origin explicitly. The page receives a standard `message` event.
@@ -70,7 +173,7 @@ enum Source {
 }
 
 #[derive(Clone, Default)]
-struct Listeners(Rc<Vec<Addr<WebEvent>>>);
+struct Listeners(Arc<Vec<Addr<WebEvent>>>);
 impl Listeners {
     fn emit(&self, event: WebEvent) {
         for listener in &*self.0 {
@@ -81,6 +184,10 @@ impl Listeners {
 
 pub(crate) struct Mount {
     source: Source,
+    options: Rc<WebOptions>,
+    configure: Option<Configure>,
+    #[cfg(target_os = "linux")]
+    link: linux::Link,
     listeners: Listeners,
     handle: WebViewHandle,
     commands: Vec<Command>,
@@ -99,19 +206,36 @@ impl Ui<'_> {
     }
 
     fn webview_source(&mut self, source: impl TextInput, make: fn(Rc<str>) -> Source) -> View<'_> {
+        #[cfg(target_os = "linux")]
+        let (view, link) = linux::Link::mount(self);
+        #[cfg(not(target_os = "linux"))]
         let view = self.add().role(Role::Document);
         let id = view.id;
         let weak = Rc::downgrade(&view.tree);
-        let tx = view.rt.inbox(view.scope, move |_, command| {
+        #[cfg(target_os = "linux")]
+        let target = view.target();
+        let tx = view.rt.inbox(view.scope, move |_cx, command| {
             let Some(tree) = weak.upgrade() else { return };
             let mut tree = tree.borrow_mut();
             if let Some(mount) = tree.nodes.get_mut(id).and_then(|n| n.webview.as_mut()) {
+                #[cfg(target_os = "linux")]
+                if let Command::Focus(focus) = command {
+                    if focus {
+                        target.focus(_cx)
+                    } else {
+                        target.blur(_cx)
+                    }
+                }
                 mount.commands.push(command);
                 tree.change(id, false);
             }
         });
         view.tree.borrow_mut().nodes[id].webview = Some(Mount {
             source: Source::Url("about:blank".into()),
+            options: Default::default(),
+            configure: None,
+            #[cfg(target_os = "linux")]
+            link,
             listeners: Listeners::default(),
             handle: WebViewHandle(tx),
             commands: Vec::new(),
@@ -132,6 +256,28 @@ impl Ui<'_> {
 }
 
 impl View<'_> {
+    pub fn web_options(self, options: WebOptions) -> Self {
+        self.tree.borrow_mut().nodes[self.id]
+            .webview
+            .as_mut()
+            .expect("expected a web view")
+            .options = Rc::new(options);
+        self
+    }
+    /// Customize the system browser builder before loading the first document.
+    /// A replacement handler assumes responsibility for that event.
+    pub fn configure_webview(
+        self,
+        f: impl for<'a> Fn(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> + 'static,
+    ) -> Self {
+        self.tree.borrow_mut().nodes[self.id]
+            .webview
+            .as_mut()
+            .expect("expected a web view")
+            .configure = Some(Rc::new(f));
+        self
+    }
+
     /// Subscribes to page events. Registering the first listener also enables
     /// the page's `window.ipc.postMessage(string)` bridge.
     pub fn on_web_event(self, receive: impl FnMut(&mut Cx, WebEvent) + 'static) -> Self {
@@ -141,7 +287,7 @@ impl View<'_> {
             .webview
             .as_mut()
             .expect("expected a web view");
-        Rc::make_mut(&mut mount.listeners.0).push(tx);
+        Arc::make_mut(&mut mount.listeners.0).push(tx);
         drop(tree);
         self
     }
@@ -177,64 +323,29 @@ impl Bounds {
             scale,
         }
     }
-
-    fn native(self) -> wry::Rect {
-        use wry::dpi::{PhysicalPosition, PhysicalSize};
-        wry::Rect {
-            position: PhysicalPosition::new(self.left, self.top).into(),
-            size: PhysicalSize::new(
-                self.right.abs_diff(self.left),
-                self.bottom.abs_diff(self.top),
-            )
-            .into(),
-        }
-    }
-
-    #[cfg(target_vendor = "apple")]
-    fn place(self, page: &WebView) -> Result<(), String> {
-        // Wry rounds macOS sizes to whole points and its iOS set_bounds
-        // is a no-op. Position WKWebView directly in parent coordinates.
-        #[cfg(target_os = "ios")]
-        use wry::WebViewExtIOS;
-        #[cfg(target_os = "macos")]
-        use wry::WebViewExtMacOS;
-        let view = page.webview();
-        let scale = f64::from(self.scale);
-        let mut frame = view.frame();
-        frame.origin.x = f64::from(self.left) / scale;
-        frame.origin.y = f64::from(self.top) / scale;
-        frame.size.width = f64::from(self.right - self.left) / scale;
-        frame.size.height = f64::from(self.bottom - self.top) / scale;
-        #[cfg(target_os = "macos")]
-        // SAFETY: sync runs on the AppKit thread with the parent window
-        // borrowed and its content view alive until after the child is dropped.
-        if let Some(parent) = unsafe { view.superview() }
-            && !parent.isFlipped()
-        {
-            frame.origin.y = parent.bounds().size.height - f64::from(self.bottom) / scale;
-        }
-        #[cfg(target_os = "ios")]
-        {
-            let mut mask = view.autoresizingMask();
-            mask.0 = 0;
-            view.setAutoresizingMask(mask);
-        }
-        view.setFrame(frame);
-        Ok(())
-    }
-
-    #[cfg(not(target_vendor = "apple"))]
-    fn place(self, page: &WebView) -> Result<(), String> {
-        page.set_bounds(self.native()).map_err(|e| e.to_string())
-    }
 }
 
 struct Request {
     id: NodeId,
     source: Source,
+    options: Rc<WebOptions>,
+    configure: Option<Configure>,
+    #[cfg(target_os = "linux")]
+    link: linux::Link,
     listeners: Listeners,
+    scale: f32,
     bounds: Option<Bounds>,
+    #[cfg(target_os = "linux")]
+    frame_bounds: Option<Bounds>,
     commands: Vec<Command>,
+}
+
+impl Request {
+    fn fail_commands(&mut self, error: &str) {
+        for command in self.commands.drain(..) {
+            command.failed(&self.listeners, error.to_string())
+        }
+    }
 }
 
 /// Snapshot everything before calling Wry. Native dispatch may pump a
@@ -282,8 +393,24 @@ fn requests(app: &App) -> Vec<Request> {
         result.push(Request {
             id,
             source: mount.source.clone(),
+            options: mount.options.clone(),
+            configure: mount.configure.clone(),
+            scale: app.scale(),
             listeners: mount.listeners.clone(),
             bounds: visible.then_some(b),
+            #[cfg(target_os = "linux")]
+            link: mount.link.clone(),
+            #[cfg(target_os = "linux")]
+            frame_bounds: {
+                let size = mount.link.size.get();
+                let b = Bounds::new(size.into(), app.scale());
+                (!n.viewport.is_empty()
+                    && n.effective_opacity > 0.
+                    && b.right > b.left
+                    && b.bottom > b.top
+                    && tree.order.contains(&id))
+                .then_some(b)
+            },
             commands: std::mem::take(&mut mount.commands),
         });
     }
@@ -294,153 +421,10 @@ fn navigable(url: &str) -> bool {
     if url == "about:blank" {
         return true;
     }
-    url.parse::<wry::http::Uri>().is_ok_and(|uri| {
+    url.parse::<http::Uri>().is_ok_and(|uri| {
         matches!(uri.scheme_str(), Some("https" | "http"))
             && uri.host().is_some_and(|host| !host.is_empty())
     })
-}
-
-struct Page {
-    engine: WebView,
-    source: Source,
-    bounds: Option<Bounds>,
-}
-
-impl Page {
-    fn open(
-        window: &Window,
-        bounds: Bounds,
-        source: &Source,
-        events: &Listeners,
-    ) -> Result<Self, String> {
-        prepare(window)?;
-        let navigation = events.clone();
-        let popup = events.clone();
-        let download = events.clone();
-        let mut builder = WebViewBuilder::new()
-            .with_visible(false)
-            .with_focused(false)
-            .with_devtools(false)
-            .with_bounds(bounds.native())
-            .with_navigation_handler(move |url| {
-                if navigable(&url) {
-                    return true;
-                }
-                navigation.emit(WebEvent::Blocked(url));
-                false
-            })
-            .with_new_window_req_handler(move |url, _| {
-                popup.emit(WebEvent::Blocked(url));
-                wry::NewWindowResponse::Deny
-            })
-            .with_download_started_handler(move |url, _| {
-                download.emit(WebEvent::Blocked(url));
-                false
-            });
-        if !events.0.is_empty() {
-            let title = events.clone();
-            let load = events.clone();
-            let message = events.clone();
-            builder = builder
-                .with_document_title_changed_handler(move |s| title.emit(WebEvent::Title(s)))
-                .with_on_page_load_handler(move |event, url| {
-                    load.emit(match event {
-                        wry::PageLoadEvent::Started => WebEvent::Started(url),
-                        wry::PageLoadEvent::Finished => WebEvent::Finished(url),
-                    })
-                })
-                .with_ipc_handler(move |request| {
-                    message.emit(WebEvent::Message {
-                        url: request.uri().to_string(),
-                        text: request.into_body(),
-                    })
-                });
-        }
-        builder = match source {
-            Source::Url(url) => builder.with_url(url.as_ref()),
-            Source::Html(html) => builder.with_html(html.as_ref()),
-        };
-        let engine = builder.build_as_child(window).map_err(|e| e.to_string())?;
-        Ok(Self {
-            engine,
-            source: source.clone(),
-            bounds: None,
-        })
-    }
-
-    fn show(&mut self, bounds: Option<Bounds>) -> Result<(), String> {
-        if self.bounds == bounds {
-            return Ok(());
-        }
-        if let Some(b) = bounds {
-            b.place(&self.engine)?;
-            if self.bounds.is_none() {
-                self.engine.set_visible(true).map_err(|e| e.to_string())?
-            }
-        } else {
-            self.engine.set_visible(false).map_err(|e| e.to_string())?;
-            let _ = self.engine.focus_parent();
-        }
-        self.bounds = bounds;
-        Ok(())
-    }
-
-    fn navigate(&mut self, source: &Source) -> Result<(), String> {
-        if self.source != *source {
-            match source {
-                Source::Url(url) => self.engine.load_url(url),
-                Source::Html(html) => self.engine.load_html(html),
-            }
-            .map_err(|e| e.to_string())?;
-            self.source = source.clone();
-        }
-        Ok(())
-    }
-
-    fn command(&self, command: Command) -> Result<(), String> {
-        match command {
-            Command::Back => self.engine.evaluate_script("history.back()"),
-            Command::Forward => self.engine.evaluate_script("history.forward()"),
-            Command::Reload => self.engine.reload(),
-            Command::Message { target, text } => {
-                let js = format!(
-                    "window.postMessage({}, {})",
-                    serde_json::Value::String(text),
-                    serde_json::Value::String(target)
-                );
-                self.engine.evaluate_script(&js)
-            }
-        }
-        .map_err(|e| e.to_string())
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn prepare(window: &Window) -> Result<(), String> {
-    use gtk::prelude::DisplayExtManual;
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let raw = window.window_handle().map_err(|e| e.to_string())?.as_raw();
-    if !matches!(raw, RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)) {
-        return Err("WebKitGTK child views need an X11 window".into());
-    }
-    if !gtk::is_initialized() {
-        gtk::gdk::set_allowed_backends("x11");
-        gtk::init().map_err(|e| e.to_string())?;
-    }
-    if !gtk::is_initialized_main_thread()
-        || !gtk::gdk::Display::default().is_some_and(|d| d.backend().is_x11())
-    {
-        return Err("WebKitGTK needs a GTK X11 display on the UI thread".into());
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn prepare(_: &Window) -> Result<(), String> {
-    if cfg!(target_os = "android") {
-        return Err("NativeActivity cannot host a Wry child web view".into());
-    }
-    Ok(())
 }
 
 /// Per-window native page owner. Drop this before destroying its window.
@@ -452,6 +436,12 @@ pub struct WebViews {
 }
 
 impl WebViews {
+    /// A mounted browser borrowed on its owning UI thread. The reference
+    /// expires at the next synchronization or when the window closes.
+    pub fn engine(&self, id: NodeId) -> Option<&wry::WebView> {
+        self.pages.get(&id).map(|p| &p.engine)
+    }
+
     /// Synchronizes the engines to the last layout, after painting.
     pub fn sync(&mut self, window: &Window, app: &App) -> Result<(), String> {
         let mounts = requests(app);
@@ -461,9 +451,11 @@ impl WebViews {
             .retain(|id, old| mounts.iter().any(|r| r.id == *id && r.source == *old));
         for mut req in mounts {
             if self.failed.contains_key(&req.id) {
+                req.fail_commands("The web view is unavailable");
                 continue;
             }
             if let Err(error) = self.apply(window, &mut req) {
+                req.fail_commands(&error);
                 self.pages.remove(&req.id);
                 self.failed.insert(req.id, req.source);
                 if req.listeners.0.is_empty() {
@@ -482,15 +474,28 @@ impl WebViews {
             self.pages.remove(&req.id);
             self.failed.insert(req.id, req.source.clone());
             req.listeners.emit(WebEvent::Blocked(url.to_string()));
+            req.fail_commands("Navigation was blocked");
             return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        if linux::composited(window, req) {
+            req.bounds = req.frame_bounds;
         }
         let page = match self.pages.entry(req.id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let Some(bounds) = req.bounds else {
+                let pending = req
+                    .options
+                    .hidden_size
+                    .filter(|s| {
+                        s.width.is_finite() && s.height.is_finite() && s.width > 0. && s.height > 0.
+                    })
+                    .map(|size| Bounds::new(size.into(), req.scale));
+                let Some(bounds) = req.bounds.or(pending) else {
+                    req.fail_commands("The web view has not opened");
                     return Ok(());
                 };
-                entry.insert(Page::open(window, bounds, &req.source, &req.listeners)?)
+                entry.insert(Page::open(window, bounds, req)?)
             }
         };
         if req.bounds.is_none() {
@@ -499,8 +504,8 @@ impl WebViews {
         page.navigate(&req.source)?;
         page.show(req.bounds)?;
         for command in req.commands.drain(..) {
-            if let Err(error) = page.command(command) {
-                req.listeners.emit(WebEvent::Error(error))
+            if let Err(error) = page.command(&command, &req.listeners) {
+                command.failed(&req.listeners, error)
             }
         }
         Ok(())
@@ -524,6 +529,9 @@ impl WebViews {
             }
             gtk::main_iteration_do(false);
         }
+        for p in self.pages.values() {
+            p.host.pump(&p.engine);
+        }
         true
     }
 }
@@ -533,6 +541,39 @@ mod tests {
     use super::*;
     use crate::{Point, Size};
     use std::cell::RefCell;
+
+    #[test]
+    fn rejected_commands_keep_their_request_identity() {
+        let mut address = None;
+        let results = Rc::new(RefCell::new(Vec::new()));
+        let mut app = App::new(|ui| {
+            let results = results.clone();
+            let page = ui.webview_html("document").on_web_event(move |_, event| {
+                results.borrow_mut().push(event);
+            });
+            address = Some(page.webview_handle());
+        });
+        let page = address.unwrap();
+        page.capture(8).unwrap();
+        page.evaluate(5, "document.title").unwrap();
+        app.flush();
+        let mut request = requests(&app).remove(0);
+        request.fail_commands("unavailable");
+        app.flush();
+        assert_eq!(
+            *results.borrow(),
+            [
+                WebEvent::Captured {
+                    request: 8,
+                    result: Err("unavailable".into())
+                },
+                WebEvent::Evaluated {
+                    request: 5,
+                    result: Err("unavailable".into())
+                },
+            ]
+        );
+    }
 
     #[test]
     fn native_children_follow_rendered_edges_and_ancestor_visibility() {

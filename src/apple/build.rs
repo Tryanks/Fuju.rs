@@ -1,7 +1,12 @@
 // Apple frameworks are linked only when this target is selected.
 pub fn build() {
     println!("cargo:rerun-if-changed=src/apple");
-    cc::Build::new()
+    let mut native = cc::Build::new();
+    if std::env::var_os("CARGO_FEATURE_WEBVIEW").is_some() {
+        native.file("src/apple/webview.m");
+        println!("cargo:rustc-link-lib=framework=WebKit");
+    }
+    native
         .files([
             "src/apple/platform.m",
             "src/apple/clipboard.m",
