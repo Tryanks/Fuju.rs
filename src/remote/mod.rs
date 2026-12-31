@@ -129,7 +129,7 @@ struct Page {
     requested: bool,
     cursor: Cursor,
     delayed: Option<std::time::Instant>,
-    caret: Option<crate::Rect>,
+    caret: Option<(crate::Rect, u8)>,
     reads: i32,
     paste: Option<(Option<crate::NodeId>, Vec<u16>)>,
 }
@@ -224,12 +224,19 @@ impl Page {
                 .and_then(|id| self.dom.fields.id(id))
                 .is_none()
         });
+        let caret = caret.map(|c| {
+            (
+                c,
+                fields::purpose(self.app.input_purpose().unwrap_or_default()),
+            )
+        });
         if self.caret != caret {
             self.caret = caret;
             let mut m = Bytes::message(9, WINDOW);
             m.byte(caret.is_some().into());
-            m.byte(0);
-            m.rect(caret.unwrap_or_default());
+            let (rect, purpose) = caret.unwrap_or_default();
+            m.byte(purpose);
+            m.rect(rect);
             self.dom.messages.push(m);
         }
         self.mirror.sync(

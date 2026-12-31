@@ -10,6 +10,7 @@ mod drag;
 mod gestures;
 pub(crate) use drag::DragSource;
 pub use drag::{DragData, DragPhase};
+mod input;
 mod layout;
 mod route;
 mod text_geometry;
@@ -185,6 +186,10 @@ impl App {
             if n.list.is_some() {
                 changed |= t.publish_list(&mut self.rt, id);
             }
+            if let Some(state) = n.editing {
+                let input = n.layout.visible.then(|| n.input_state()).flatten();
+                changed |= self.rt.run(n.scope, |cx| state.set(cx, input));
+            }
             if let Some(state) = n.text_geometry {
                 changed |= self.rt.run(n.scope, |cx| state.set(cx, n.text_geometry()));
             }
@@ -330,11 +335,14 @@ impl App {
         let Some((editor, value)) = n.editor.as_mut().zip(n.value) else {
             return false;
         };
-        if !n.effective_enabled || (!editor.multiline && text.contains(['\r', '\n'])) {
+        if !n.effective_enabled
+            || !editor.submit(
+                text.clone(),
+                TextSelection::new(selection.start, selection.end),
+            )
+        {
             return false;
         }
-        editor.sync(&text);
-        editor.select(selection.start, selection.end);
         self.rt.run(n.scope, |cx| value.set(cx, text));
         t.change(id, true);
         drop(t);
@@ -348,11 +356,21 @@ impl App {
         let t = self.tree.borrow();
         let n = t.nodes.get(self.focus?)?;
         let r = if let Some(e) = &n.editor {
+            if e.options.read_only {
+                return None;
+            }
             n.text_layout
-                .caret(e.presented_caret())
+                .caret_rect(e.caret_hit())
                 .offset(n.padding - e.offset)
         } else {
-            n.custom.as_ref()?.caret()?
+            let custom = n.custom.as_ref()?;
+            if custom
+                .text_input()
+                .is_some_and(|state| state.options.read_only)
+            {
+                return None;
+            }
+            custom.caret()?
         };
         Some(n.world.bounds(r))
     }
@@ -399,10 +417,18 @@ impl Node {
             opacity: self.effective_opacity,
             text: e.text().to_owned(),
             selection: e.selection(),
+            reversed: e.cursor() < e.selection().end,
+            options: e.options,
+            line_height: self
+                .text_options
+                .line_height
+                .unwrap_or(self.inherited_font.size * 1.2),
+            align: self.text_options.align,
+            rtl: self.text_layout.lines.first().is_some_and(|l| l.rtl),
             bounds: self
                 .world
                 .bounds(Rect::from(self.content_size).offset(self.padding)),
-            multiline: e.multiline,
+            multiline: e.multiline && e.options.purpose != InputPurpose::Password,
             placeholder: self.placeholder.clone(),
             font: self.inherited_font.clone(),
             color: self.inherited_color,

@@ -16,7 +16,10 @@ pub use ui::*;
 mod app;
 pub use app::*;
 mod edit;
-pub use edit::Editor;
+pub use edit::{
+    EditingConvention, Editor, FieldOptions, InputPurpose, Movement, TextBoundaries, TextCommand,
+    TextEdit, TextInputState, TextSelection, byte_to_utf16, utf16_to_byte,
+};
 pub use taffy;
 #[cfg(all(feature = "native", target_vendor = "apple"))]
 pub mod apple;
@@ -35,10 +38,12 @@ pub mod win;
 pub mod prelude {
     pub use crate::{
         Affine, Affinity, App, Button, Canvas, Color, Cursor, Cx, DragData, DragPhase, Easing,
-        Element, Event, Font, Geometry, Image, Input, Invalidate, Keyed, LayoutChildren, Limits,
-        ListAlign, ListInfo, ListPosition, Modifiers, NodeId, Paint, PaintTarget, Placement, Point,
-        PointerEvents, PointerKind, PopupAlign, PopupMode, PopupOptions, Read, Rect, Role, Rx,
-        ScrollSource, Size, State, Target, TextAlign, TextDirection, TextGeometry, TextHit,
-        TextInput, TextLayout, TextOptions, TextSpan, TextStyle, TextSystem, Touch, Ui, View, bind,
+        EditingConvention, Element, Event, FieldOptions, Font, Geometry, Image, Input,
+        InputPurpose, Invalidate, Keyed, LayoutChildren, Limits, ListAlign, ListInfo, ListPosition,
+        Modifiers, Movement, NodeId, Paint, PaintTarget, Placement, Point, PointerEvents,
+        PointerKind, PopupAlign, PopupMode, PopupOptions, Read, Rect, Role, Rx, ScrollSource, Size,
+        State, Target, TextAlign, TextBoundaries, TextCommand, TextDirection, TextEdit,
+        TextGeometry, TextHit, TextInput, TextInputState, TextLayout, TextOptions, TextSelection,
+        TextSpan, TextStyle, TextSystem, Touch, Ui, View, bind,
     };
 }

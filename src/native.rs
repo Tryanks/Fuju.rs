@@ -35,7 +35,10 @@ impl WindowSpec {
     pub fn new(title: impl Into<String>, build: impl FnOnce(&mut Ui)) -> Self {
         let mut app = App::new(build);
         #[cfg(target_vendor = "apple")]
-        app.set_text_system(Fonts);
+        {
+            app.set_text_system(Fonts);
+            app.set_editing_convention(EditingConvention::Apple);
+        }
         #[cfg(target_os = "windows")]
         app.set_text_system(Fonts::default());
         #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -109,7 +112,7 @@ struct Surface {
     pinch_scale: f32,
     rotation: f32,
     cursor: Cursor,
-    ime: bool,
+    ime: Option<InputPurpose>,
     spec: WindowSpec,
 }
 fn launch(events: EventLoop<Message>, windows: Vec<WindowSpec>) -> Result<(), String> {
@@ -169,7 +172,7 @@ impl Surface {
             rotation: 0.,
             cursor: Cursor::Default,
             spec,
-            ime: false,
+            ime: None,
         };
         surface.resize();
         surface.window.set_visible(true);
@@ -212,9 +215,18 @@ impl Surface {
                 #[cfg(feature = "webview")]
                 self.webviews.sync(&self.window, app)?;
                 let caret = app.caret();
-                if self.ime != caret.is_some() {
-                    self.ime = caret.is_some();
-                    self.window.set_ime_allowed(self.ime);
+                let purpose = app.input_purpose();
+                if self.ime != purpose {
+                    use winit::window::ImePurpose;
+                    self.ime = purpose;
+                    if let Some(purpose) = purpose {
+                        self.window.set_ime_purpose(match purpose {
+                            InputPurpose::Password => ImePurpose::Password,
+                            InputPurpose::Terminal => ImePurpose::Terminal,
+                            _ => ImePurpose::Normal,
+                        });
+                    }
+                    self.window.set_ime_allowed(self.ime.is_some());
                 }
                 if let Some(c) = caret {
                     self.window.set_ime_cursor_area(
@@ -335,8 +347,9 @@ impl Surface {
                     _ => String::new(),
                 };
                 let down = event.state.is_pressed();
-                let paste =
-                    down && (modifiers.meta || modifiers.ctrl) && key.eq_ignore_ascii_case("v");
+                let paste = down
+                    && app.editing_convention().command(&key, modifiers)
+                        == Some(TextCommand::Paste);
                 let handled = app.event_with_clipboard(
                     Event::Key {
                         key,

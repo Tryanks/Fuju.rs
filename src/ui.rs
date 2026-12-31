@@ -58,6 +58,8 @@ impl Invalidate {
 pub struct Canvas<'a> {
     pub size: Size,
     pub fonts: &'a dyn TextSystem,
+    pub font: &'a Font,
+    pub color: Color,
     pub(crate) commands: &'a mut Vec<Paint>,
 }
 impl Canvas<'_> {
@@ -119,6 +121,10 @@ pub trait Element: 'static {
         }
         limits.constrain(size)
     }
+    /// Called with the final content size, including for an explicitly
+    /// sized leaf which required no measurement. Save layout-dependent
+    /// state for hit testing and input method queries here.
+    fn arrange(&mut self, _size: Size, _font: &Font, _fonts: &dyn TextSystem) {}
     fn paint(&self, _canvas: &mut Canvas<'_>) {}
     /// Draw above the children, for instance a selection or a focus ring.
     fn paint_after(&self, _canvas: &mut Canvas<'_>) {}
@@ -132,6 +138,18 @@ pub trait Element: 'static {
     }
     fn event(&mut self, _cx: &mut Cx, _event: &Event, _inv: &mut Invalidate) -> bool {
         false
+    }
+    /// Supply the displayed buffer and marked text of a custom client.
+    /// Handle Event::Edit, Text and Preedit in the element's event method.
+    fn text_input(&self) -> Option<TextInputState> {
+        None
+    }
+    /// Local selection rectangles for a platform text query.
+    fn text_rects(&self, _range: std::ops::Range<usize>) -> Vec<Rect> {
+        self.caret().into_iter().collect()
+    }
+    fn text_position(&self, _point: Point) -> Option<TextHit> {
+        None
     }
     /// Caret for a custom input client, relative to its top left.
     fn caret(&self) -> Option<Rect> {
@@ -158,6 +176,7 @@ pub(crate) struct Node {
     pub scope: ScopeId,
     pub style: Style,
     pub dirty: bool,
+    pub arrange: bool,
     pub redraw: bool,
     pub fragment: bool,
     pub stack: bool,
@@ -211,6 +230,7 @@ pub(crate) struct Node {
     pub text_geometry: Option<State<Option<TextGeometry>>>,
     pub text_width: f32,
     pub editor: Option<Editor>,
+    pub editing: Option<State<Option<TextInputState>>>,
     pub value: Option<State<String>>,
     pub placeholder: String,
     pub image: Option<Image>,
@@ -236,6 +256,7 @@ pub struct Interaction {
 }
 pub(crate) struct Tree {
     empty_text: Rc<TextLayout>,
+    pub editing_convention: EditingConvention,
     pub requests: State<Vec<Request>>,
     pub nodes: SlotMap<NodeId, Node>,
     pub root: NodeId,
@@ -250,6 +271,7 @@ impl Tree {
     pub fn new(scope: ScopeId, requests: State<Vec<Request>>) -> TreeRef {
         let mut tree = Tree {
             empty_text: Rc::default(),
+            editing_convention: Default::default(),
             requests,
             nodes: SlotMap::with_key(),
             root: NodeId::default(),
@@ -280,6 +302,7 @@ impl Tree {
             layout: Default::default(),
             style,
             dirty: true,
+            arrange: true,
             redraw: true,
             fragment: false,
             stack: false,
@@ -333,6 +356,7 @@ impl Tree {
             text_geometry: None,
             text_width: f32::NAN,
             editor: None,
+            editing: None,
             value: None,
             placeholder: String::new(),
             image: None,
@@ -529,8 +553,11 @@ impl Ui<'_> {
             .prop(image, true, |n, v| n.image = Some(v))
     }
     pub fn text_field(&mut self, value: State<String>) -> View<'_> {
+        let mut editor = Editor::default();
+        editor.convention = self.tree.borrow().editing_convention;
         let mut v = self.add().role(Role::TextInput).modify(|n| {
-            n.editor = Some(Editor::default());
+            n.editor = Some(editor);
+            n.scrollable = true;
             n.cursor = Some(Cursor::Text);
             n.value = Some(value);
             n.clip = true;
@@ -882,6 +909,35 @@ impl View<'_> {
     pub fn test_id(self, id: impl Into<String>) -> Self {
         self.modify(|n| n.key = id.into())
     }
+    pub fn field_options(self, options: impl Input<FieldOptions>) -> Self {
+        self.prop(options, true, |n, options| {
+            if let Some(e) = &mut n.editor {
+                if options.read_only || options.purpose != e.options.purpose {
+                    e.apply(&TextEdit::Cancel);
+                }
+                e.options = options;
+            }
+        })
+    }
+    pub fn read_only(self, read_only: impl Input<bool>) -> Self {
+        self.prop(read_only, false, |n, read_only| {
+            if let Some(e) = &mut n.editor {
+                e.options.read_only = read_only;
+                if read_only && e.is_composing() {
+                    e.apply(&TextEdit::Cancel);
+                    n.text_width = f32::NAN;
+                }
+            }
+        })
+    }
+    /// Validate a complete candidate value. Preedit remains private until commit.
+    pub fn filter_edit(self, accept: impl Fn(&str) -> bool + 'static) -> Self {
+        self.modify(|n| {
+            if let Some(e) = &mut n.editor {
+                e.set_filter(accept)
+            }
+        })
+    }
     pub fn multiline(self) -> Self {
         self.wrap().modify(|n| {
             if let Some(e) = &mut n.editor {
@@ -971,6 +1027,7 @@ pub struct Geometry {
 
 pub(crate) enum Request {
     Focus(NodeId),
+    Edit(NodeId, TextEdit),
     Reveal(NodeId),
     Scroll(NodeId, Point),
     ScrollBy(NodeId, Point),
@@ -986,7 +1043,7 @@ pub(crate) enum Request {
 #[derive(Clone, Copy)]
 pub struct Target {
     id: NodeId,
-    requests: State<Vec<Request>>,
+    pub(crate) requests: State<Vec<Request>>,
 }
 impl Target {
     pub fn id(self) -> NodeId {

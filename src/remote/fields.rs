@@ -2,7 +2,7 @@
 //! text the browser has read. The browser replays unacknowledged edits after
 //! receiving a newer text, so stale reports must not be applied twice.
 use super::wire::{Bytes, Callback, WINDOW, byte_offset, family, invalid};
-use crate::{App, Field, NodeId};
+use crate::{App, Field, InputPurpose, NodeId, TextAlign};
 use std::{collections::HashMap, io};
 
 #[derive(Default)]
@@ -46,6 +46,10 @@ impl Fields {
         let old = &entry.field;
         if old.font != f.font
             || old.color != f.color
+            || old.options != f.options
+            || old.line_height != f.line_height
+            || old.align != f.align
+            || old.rtl != f.rtl
             || old.multiline != f.multiline
             || old.disabled != f.disabled
         {
@@ -55,7 +59,7 @@ impl Fields {
             if entry.version == 0 || entry.field.text != f.text || entry.composition_base.is_some()
             {
                 entry.replace_from_model(f, self.seen, out)
-            } else if old.selection != f.selection {
+            } else if old.selection != f.selection || old.reversed != f.reversed {
                 send_selection(entry.id, f, self.seen, out);
             }
             entry.field.clone_from(f);
@@ -153,9 +157,9 @@ impl Fields {
             let anchor = byte_offset(&e.field.text, a as usize).ok_or_else(invalid)?;
             let caret = byte_offset(&e.field.text, b as usize).ok_or_else(invalid)?;
             e.field.selection = anchor.min(caret)..anchor.max(caret);
+            e.field.reversed = caret < anchor;
         }
-        if e.composition_base.is_none()
-            && !app.edit(node, e.field.text.clone(), e.field.selection.clone())
+        if e.composition_base.is_none() && !app.edit(node, e.field.text.clone(), directed(&e.field))
         {
             if kind == 0 {
                 e.version += 1;
@@ -203,10 +207,18 @@ impl Entry {
     }
 }
 
+fn directed(f: &Field) -> std::ops::Range<usize> {
+    if f.reversed {
+        f.selection.end..f.selection.start
+    } else {
+        f.selection.clone()
+    }
+}
 fn send_selection(id: i32, field: &Field, seen: i32, out: &mut Vec<Bytes>) {
     let mut m = Bytes::message(23, id);
     m.int(seen);
-    for pos in [field.selection.start, field.selection.end] {
+    let range = directed(field);
+    for pos in [range.start, range.end] {
         m.int(field.text[..pos].encode_utf16().count() as i32);
     }
     out.push(m);
@@ -222,25 +234,45 @@ fn replace(f: &mut Field, start: usize, removed: usize, insert: &[u16]) -> io::R
     f.text = String::from_utf16(&text).map_err(|_| invalid())?;
     let p = byte_offset(&f.text, start + insert.len()).ok_or_else(invalid)?;
     f.selection = p..p;
+    f.reversed = false;
     Ok(())
+}
+
+pub(super) fn purpose(value: InputPurpose) -> u8 {
+    match value {
+        InputPurpose::Text => 0,
+        InputPurpose::Terminal => 1,
+        InputPurpose::Password => 2,
+        InputPurpose::Decimal => 3,
+        InputPurpose::Telephone => 4,
+        InputPurpose::Email => 5,
+        InputPurpose::Url => 6,
+        InputPurpose::Search => 7,
+    }
 }
 
 fn style(id: i32, f: &Field, out: &mut Vec<Bytes>) {
     let mut m = Bytes::message(21, id);
-    m.byte(0); // normal text input
+    m.byte(purpose(f.options.purpose));
     let flags = (if f.disabled { 0 } else { 8 })
         | (if f.multiline { 3 } else { 0 })
+        | (if f.options.read_only { 4 } else { 0 })
+        | (if f.rtl { 16 } else { 0 })
         | (if f.font.italic { 32 } else { 0 });
     m.short(flags);
-    m.int(0);
+    m.int(f.options.max_length.min(i32::MAX as u32) as i32);
     m.short(f.font.weight);
-    let c = f.color;
-    let rgba = i32::from_be_bytes([c.r, c.g, c.b, c.a]);
-    m.int(rgba);
-    m.int(0x4488ff66);
-    m.int(rgba);
-    m.byte(0);
-    m.floats([f.font.size, 1.25 * f.font.size, 0.]);
+    let rgba = |c: crate::Color| i32::from_be_bytes([c.r, c.g, c.b, c.a]);
+    m.int(rgba(f.color));
+    m.int(rgba(f.options.selection_color));
+    m.int(rgba(f.options.caret_color.unwrap_or(f.color)));
+    m.byte(match f.align {
+        TextAlign::Center => 1,
+        TextAlign::Right => 2,
+        TextAlign::End if !f.rtl => 2,
+        _ => 0,
+    });
+    m.floats([f.font.size, f.line_height, 0.]);
     m.string(family(&f.font));
     m.string("");
     m.string("");
@@ -256,6 +288,11 @@ mod tests {
     #[test]
     fn edit_whose_unchanged_prefix_ends_in_a_high_surrogate() {
         let mut f = Field {
+            reversed: false,
+            options: Default::default(),
+            rtl: false,
+            align: TextAlign::Start,
+            line_height: 17.,
             text: "a😀b".into(),
             selection: 0..0,
             bounds: Rect::default(),

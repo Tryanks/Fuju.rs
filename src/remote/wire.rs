@@ -196,13 +196,4 @@ impl Input {
     }
 }
 
-/// Browser offsets count UTF-16 code units. Refuse ranges that split a surrogate.
-pub(super) fn byte_offset(text: &str, mut unit: usize) -> Option<usize> {
-    for (i, c) in text.char_indices() {
-        if unit == 0 {
-            return Some(i);
-        }
-        unit = unit.checked_sub(c.len_utf16())?;
-    }
-    (unit == 0).then_some(text.len())
-}
+pub(super) use crate::utf16_to_byte as byte_offset;

@@ -333,20 +333,25 @@ impl App {
                         return false;
                     }
                     let event = event.local(Affine::translate(n.padding.x, n.padding.y));
-                    let composing = editor.composition.is_some();
+                    let before = editor.revision;
                     let mut transfer = None;
-                    let consumed = editor.handle_deferred(&event, &n.text_layout, &mut transfer);
+                    let consumed =
+                        editor.handle_deferred(&event, &n.text_layout, &mut transfer, info.clicks);
                     if let Some(op) = transfer {
                         self.transfer = Some((id, op));
                         return true;
                     }
-                    if consumed || composing != editor.composition.is_some() {
+                    if consumed || before != editor.revision {
                         if let Some(value) = n.value
                             && n.text.as_deref() != Some(editor.text())
                         {
                             value.set(cx, editor.text().to_owned());
                         }
-                        inv.layout()
+                        if before != editor.revision {
+                            inv.layout()
+                        } else {
+                            inv.paint()
+                        }
                     }
                     if consumed {
                         return true;
@@ -817,6 +822,9 @@ impl App {
                     if let Some(offset) = self.scroll_offset(id) {
                         self.scroll_to(id, offset + p)
                     }
+                }
+                ui::Request::Edit(id, edit) => {
+                    self.apply_edit_inner(id, edit);
                 }
                 ui::Request::Hold(id) => self.hold(id),
                 ui::Request::Fling(id, serial, delta) => self.inertia(id, serial, delta),

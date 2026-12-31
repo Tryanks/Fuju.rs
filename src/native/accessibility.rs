@@ -41,11 +41,19 @@ pub(super) fn update(app: &App, title: &str) -> TreeUpdate {
         if entry.role == Role::TextInput
             && let Some(field) = app.field(entry.id)
         {
-            if field.multiline {
-                node.set_role(NativeRole::MultilineTextInput)
+            if field.options.purpose == crate::InputPurpose::Password {
+                node.set_role(NativeRole::PasswordInput);
+            } else {
+                if field.multiline {
+                    node.set_role(NativeRole::MultilineTextInput);
+                }
+                node.set_value(field.text);
             }
-            node.set_value(field.text);
-            node.add_action(Action::SetValue)
+            if field.options.read_only {
+                node.set_read_only();
+            } else {
+                node.add_action(Action::SetValue)
+            }
         }
         if entry.disabled {
             node.set_disabled()

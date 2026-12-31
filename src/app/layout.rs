@@ -20,14 +20,22 @@ impl Node {
             options.ellipsis = false;
             options.max_lines = usize::MAX;
         }
-        self.text_layout = std::rc::Rc::new(TextLayout::styled(
-            fonts,
-            &content,
-            &self.inherited_font,
-            width,
-            options,
-            &self.spans,
-        ));
+        let password = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.options.purpose == InputPurpose::Password);
+        self.text_layout = std::rc::Rc::new(if password {
+            TextLayout::masked(fonts, &content, &self.inherited_font, width, options)
+        } else {
+            TextLayout::styled(
+                fonts,
+                &content,
+                &self.inherited_font,
+                width,
+                options,
+                &self.spans,
+            )
+        });
         self.text_width = width;
         self.redraw = true;
     }
@@ -47,6 +55,8 @@ impl Node {
         let rect = Rect::from(self.local_size);
         let mut c = Canvas {
             fonts,
+            font: &self.inherited_font,
+            color: self.inherited_color,
             size: self.local_size,
             commands: &mut self.cache,
         };
@@ -83,7 +93,7 @@ impl Node {
             let p = self.padding - self.editor.as_ref().map_or(Point::ZERO, |e| e.offset);
             self.text_layout.paint_background(&mut c, p);
             if let Some(e) = &self.editor {
-                if e.text().is_empty() && e.composition.is_none() && !self.placeholder.is_empty() {
+                if e.text().is_empty() && !e.is_composing() && !self.placeholder.is_empty() {
                     let y = self
                         .text_layout
                         .lines
@@ -99,9 +109,8 @@ impl Node {
                         },
                     );
                 }
-                if let Some((s, _)) = &e.composition {
-                    let start = e.selection().start;
-                    for r in self.text_layout.selection(start..start + s.len()) {
+                if let Some(marked) = e.marked_range() {
+                    for r in self.text_layout.selection(marked) {
                         c.fill(
                             Rect::new(r.x, r.bottom() - 1., r.width, 1.).offset(p),
                             color,
@@ -112,15 +121,22 @@ impl Node {
                     for r in self.text_layout.selection(e.selection()) {
                         c.fill(
                             r.offset(p),
-                            Color::rgba(56, 132, 245, if focused { 95 } else { 45 }),
+                            if focused {
+                                e.options.selection_color
+                            } else {
+                                Color {
+                                    a: e.options.selection_color.a / 2,
+                                    ..e.options.selection_color
+                                }
+                            },
                             0.,
                         );
                     }
                 }
-                if focused {
+                if focused && !e.options.read_only {
                     c.fill(
-                        self.text_layout.caret(e.presented_caret()).offset(p),
-                        color,
+                        self.text_layout.caret_rect(e.caret_hit()).offset(p),
+                        e.options.caret_color.unwrap_or(color),
                         0.,
                     );
                 }
@@ -178,6 +194,7 @@ impl Tree {
         }
         let mut dirty = n.dirty;
         if dirty {
+            n.arrange = true;
             let style = &mut n.layout.style;
             style.clone_from(&n.style);
             if in_stack && n.overlay.is_none() {
@@ -309,22 +326,43 @@ impl Tree {
                 clip = n.viewport
             }
             n.draw_clip = clip;
-            n.redraw |= n.local_size != size;
+            let resized = n.local_size != size;
+            n.redraw |= resized;
             n.local_size = size;
             n.padding = Point::new(l.padding.left + l.border.left, l.padding.top + l.border.top);
             n.content_size = Size::new(
                 (size.width - n.padding.x - l.padding.right - l.border.right).max(0.),
                 (size.height - n.padding.y - l.padding.bottom - l.border.bottom).max(0.),
             );
+            if (std::mem::take(&mut n.arrange) || resized)
+                && let Some(el) = &mut n.custom
+            {
+                el.arrange(n.content_size, &n.inherited_font, fonts)
+            }
             n.typeset(fonts, n.content_size.width);
             if let Some(e) = &mut n.editor {
-                e.reveal(&n.text_layout, n.content_size)
+                e.viewport = n.content_size;
+                n.scroll_max = Point::new(
+                    (n.text_layout.size.width + 1. - n.content_size.width).max(0.),
+                    (n.text_layout.size.height - n.content_size.height).max(0.),
+                );
+                let old = e.offset;
+                e.offset = Point::new(
+                    n.scroll.x.clamp(0., n.scroll_max.x),
+                    n.scroll.y.clamp(0., n.scroll_max.y),
+                );
+                if e.follow || resized {
+                    e.reveal(&n.text_layout, n.content_size);
+                    n.scroll_source = ScrollSource::Focus;
+                }
+                n.scroll = e.offset;
+                n.redraw |= old != e.offset;
             }
             opacity *= n.opacity;
             enabled &= n.enabled;
             n.effective_opacity = opacity;
             n.effective_enabled = enabled;
-            if n.scrollable {
+            if n.scrollable && n.editor.is_none() {
                 n.scroll_max = Point::new(
                     if n.style.overflow.x == taffy::Overflow::Scroll {
                         l.scroll_width().max(0.)

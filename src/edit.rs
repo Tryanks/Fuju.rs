@@ -2,6 +2,12 @@
 use crate::*;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
+mod commands;
+pub use commands::*;
+mod input;
+pub use input::*;
+type Filter = Box<dyn Fn(&str) -> bool>;
+
 #[derive(Clone, Default)]
 struct Snapshot {
     text: String,
@@ -15,7 +21,16 @@ pub struct Editor {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     pub multiline: bool,
-    pub(crate) composition: Option<(String, usize)>,
+    pub convention: EditingConvention,
+    pub viewport: Size,
+    composition: Option<input::Composition>,
+    pub options: FieldOptions,
+    filter: Option<Filter>,
+    goal: Option<f32>,
+    affinity: Affinity,
+    pub(crate) follow: bool,
+    pub(crate) revision: u64,
+    drag: Option<(u8, Range<usize>)>,
     pub(crate) offset: Point,
 }
 
@@ -49,6 +64,9 @@ impl Editor {
         a.min(b)..a.max(b)
     }
     pub fn select(&mut self, anchor: usize, cursor: usize) {
+        self.goal = None;
+        self.follow = true;
+        self.affinity = Affinity::Downstream;
         self.current.anchor = floor(self.text(), anchor);
         self.current.cursor = floor(self.text(), cursor);
     }
@@ -56,6 +74,7 @@ impl Editor {
         if self.text() == text {
             return;
         }
+        self.revision = self.revision.wrapping_add(1);
         self.current.text = text.to_owned();
         self.select(self.current.anchor, self.cursor());
         self.composition = None;
@@ -63,6 +82,7 @@ impl Editor {
         self.redo.clear();
     }
     fn before_edit(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         if self.undo.len() >= 100 {
             self.undo.remove(0);
         }
@@ -71,68 +91,59 @@ impl Editor {
         self.composition = None;
     }
     pub fn replace(&mut self, s: &str) {
-        self.before_edit();
-        let range = self.selection();
-        let p = range.start + s.len();
-        self.current.text.replace_range(range, s);
-        self.select(p, p);
+        self.replace_range(None, s, None);
+    }
+    fn restored(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.composition = None;
+        self.follow = true;
+        self.affinity = Affinity::Downstream;
+        self.goal = None;
     }
     pub fn undo(&mut self) {
-        if let Some(v) = self.undo.pop() {
-            self.composition = None;
+        if !self.options.read_only
+            && let Some(v) = self.undo.pop()
+        {
             self.redo.push(std::mem::replace(&mut self.current, v));
+            self.restored();
         }
     }
     pub fn redo(&mut self) {
-        if let Some(v) = self.redo.pop() {
-            self.composition = None;
+        if !self.options.read_only
+            && let Some(v) = self.redo.pop()
+        {
             self.undo.push(std::mem::replace(&mut self.current, v));
+            self.restored();
         }
     }
     pub fn selected(&self) -> &str {
         &self.text()[self.selection()]
     }
     pub fn presented(&self) -> std::borrow::Cow<'_, str> {
-        let Some((s, _)) = &self.composition else {
-            return self.text().into();
-        };
-        let mut v = self.text().to_owned();
-        v.replace_range(self.selection(), s);
-        v.into()
-    }
-    pub fn presented_caret(&self) -> usize {
         self.composition
             .as_ref()
-            .map_or(self.cursor(), |(_, n)| self.selection().start + n)
+            .map_or(self.text(), |c| c.text.as_str())
+            .into()
     }
-    fn adjacent(&self, left: bool, word: bool) -> usize {
-        let (p, s) = (self.cursor(), self.text());
-        if word {
-            if left {
-                s[..p]
-                    .unicode_word_indices()
-                    .next_back()
-                    .map_or(0, |(i, _)| i)
-            } else {
-                s[p..]
-                    .unicode_word_indices()
-                    .next()
-                    .map_or(s.len(), |(i, w)| p + i + w.len())
-            }
-        } else if left {
-            s[..p]
-                .grapheme_indices(true)
-                .next_back()
-                .map_or(0, |(i, _)| i)
-        } else {
-            s[p..].graphemes(true).next().map_or(p, |g| p + g.len())
+    pub fn presented_caret(&self) -> usize {
+        self.presented_selection().cursor
+    }
+    pub fn caret_hit(&self) -> TextHit {
+        TextHit {
+            offset: self.presented_caret(),
+            affinity: self.affinity,
         }
+    }
+    fn go_hit(&mut self, hit: TextHit, extend: bool) {
+        self.go(hit.offset, extend);
+        self.affinity = hit.affinity;
     }
     fn go(&mut self, p: usize, extend: bool) {
         self.select(if extend { self.current.anchor } else { p }, p)
     }
     pub(crate) fn reveal(&mut self, layout: &TextLayout, area: Size) {
-        let caret = layout.caret(self.presented_caret());
+        let caret = layout.caret_rect(self.caret_hit());
+        self.follow = false;
         self.offset.x = self
             .offset
             .x
@@ -154,7 +165,7 @@ impl Editor {
         clipboard: &mut Option<String>,
     ) -> bool {
         let mut transfer = None;
-        let handled = self.handle_deferred(event, layout, &mut transfer);
+        let handled = self.handle_deferred(event, layout, &mut transfer, 1);
         if let Some(op) = transfer {
             *clipboard = Some(self.selected().to_owned());
             if matches!(op, Transfer::Cut) {
@@ -170,30 +181,47 @@ impl Editor {
         event: &Event,
         layout: &TextLayout,
         transfer: &mut Option<Transfer>,
+        clicks: u8,
     ) -> bool {
         match event {
+            Event::Edit(edit) => return self.apply(edit),
             Event::Preedit { text, selection } => {
-                let pos = selection
-                    .as_ref()
-                    .map_or(text.len(), |s| floor(text, s.end));
-                self.composition = (!text.is_empty()).then(|| (text.clone(), pos))
+                if text.is_empty() {
+                    self.cancel_mark();
+                } else {
+                    let selection = selection
+                        .as_ref()
+                        .map_or(TextSelection::caret(text.len()), |s| {
+                            TextSelection::new(floor(text, s.start), floor(text, s.end))
+                        });
+                    self.replace_range(None, text, Some(selection));
+                }
             }
             Event::Focus(false) => {
-                self.composition = None;
+                self.cancel_mark();
+                self.drag = None;
                 return false;
             }
             Event::Text(s) | Event::Paste(s) => {
-                if self.multiline {
-                    self.replace(&s.replace("\r\n", "\n").replace('\r', "\n"))
-                } else {
-                    self.replace(&s.replace(['\n', '\r'], ""))
+                if !s.is_empty() {
+                    let s = if self.multiline {
+                        s.replace("\r\n", "\n").replace('\r', "\n")
+                    } else {
+                        s.replace(['\n', '\r', '\u{2028}', '\u{2029}'], "")
+                    };
+                    if !s.is_empty() && !self.replace_range(None, &s, None) {
+                        self.cancel_mark();
+                    }
                 }
             }
             Event::Cut | Event::Copy => {
+                if self.options.purpose == InputPurpose::Password || self.is_composing() {
+                    return true;
+                }
                 if self.selection().is_empty() {
                     return false;
                 }
-                *transfer = Some(if matches!(event, Event::Cut) {
+                *transfer = Some(if matches!(event, Event::Cut) && !self.options.read_only {
                     Transfer::Cut
                 } else {
                     Transfer::Copy
@@ -204,10 +232,43 @@ impl Editor {
                 button: Button::Primary,
                 modifiers,
             } => {
-                self.composition = None;
-                self.go(layout.hit(*position + self.offset), modifiers.shift)
+                let hit = layout.hit_caret(*position + self.offset);
+                if !self.apply(&TextEdit::Unmark) {
+                    self.cancel_mark();
+                }
+                if clicks >= 3 {
+                    self.apply(&TextEdit::SelectLine(hit.offset));
+                } else if clicks == 2 {
+                    self.apply(&TextEdit::SelectWord(hit.offset));
+                } else {
+                    self.go_hit(hit, modifiers.shift);
+                }
+                self.drag = Some((clicks, self.selection()));
             }
-            Event::PointerMove(p) => self.go(layout.hit(*p + self.offset), true),
+            Event::PointerMove(p) => {
+                let Some((clicks, base)) = self.drag.clone() else {
+                    return false;
+                };
+                let hit = layout.hit_caret(*p + self.offset);
+                if clicks < 2 {
+                    self.go_hit(hit, true);
+                } else {
+                    let r = if clicks >= 3 {
+                        self.line(hit.offset)
+                    } else {
+                        self.word(hit.offset)
+                    };
+                    if r.start < base.start {
+                        self.select(base.end, r.start);
+                    } else {
+                        self.select(base.start, r.end.max(base.end));
+                    }
+                }
+            }
+            Event::PointerUp { .. } | Event::PointerCancel => {
+                self.drag = None;
+                return false;
+            }
             Event::Key {
                 key,
                 down: true,
@@ -216,68 +277,16 @@ impl Editor {
             } => {
                 if self.composition.is_some() {
                     if key == "Escape" {
-                        self.composition = None
+                        self.cancel_mark()
                     }
                     return true;
                 }
-                let primary = m.ctrl || m.meta;
-                let word = m.alt || m.ctrl;
-                let selection = self.selection();
-                match key.as_str() {
-                    "a" | "A" if primary => self.select(0, self.text().len()),
-                    "c" | "C" if primary => {
-                        return self.handle_deferred(&Event::Copy, layout, transfer);
-                    }
-                    "x" | "X" if primary => {
-                        return self.handle_deferred(&Event::Cut, layout, transfer);
-                    }
-                    "z" | "Z" if primary => {
-                        if m.shift {
-                            self.redo()
-                        } else {
-                            self.undo()
-                        }
-                    }
-                    "y" | "Y" if primary => self.redo(),
-                    "Backspace" | "Delete" => {
-                        if selection.is_empty() {
-                            let p = self.adjacent(key == "Backspace", word);
-                            self.go(p, true)
-                        }
-                        if !self.selection().is_empty() {
-                            self.replace("")
-                        }
-                    }
-                    "Enter" if self.multiline && !primary => self.replace("\n"),
-                    "ArrowLeft" | "ArrowRight" | "Home" | "End" => {
-                        let left = key == "ArrowLeft" || key == "Home";
-                        let p = if key == "Home" || key == "End" || m.meta {
-                            let line = layout.line_at(self.cursor());
-                            if left {
-                                line.map_or(0, |l| l.range.start)
-                            } else {
-                                line.map_or(self.text().len(), |l| l.range.end)
-                            }
-                        } else if !m.shift && !selection.is_empty() {
-                            if left { selection.start } else { selection.end }
-                        } else {
-                            self.adjacent(left, word)
-                        };
-                        self.go(p, m.shift)
-                    }
-                    "ArrowUp" | "ArrowDown" if self.multiline => {
-                        let c = layout.caret(self.cursor());
-                        self.go(
-                            layout.hit(Point::new(
-                                c.x,
-                                c.y + if key == "ArrowUp" { -1. } else { c.height + 1. },
-                            )),
-                            m.shift,
-                        )
-                    }
-                    _ => return false,
-                }
+                let Some(cmd) = self.convention.command(key, *m) else {
+                    return false;
+                };
+                return self.execute(cmd, layout, transfer);
             }
+            Event::TextCommand(cmd) => return self.execute(*cmd, layout, transfer),
             _ => return false,
         }
         true

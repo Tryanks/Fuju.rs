@@ -759,3 +759,45 @@ impl<'a> Paragraph<'a> {
         });
     }
 }
+
+impl TextLayout {
+    // Keep the grapheme-to-byte mapping, without retaining the source text
+    // in a paint command or asking the platform to shape it.
+    pub(crate) fn masked(
+        system: &dyn TextSystem,
+        text: &str,
+        font: &Font,
+        width: f32,
+        mut options: TextOptions,
+    ) -> Self {
+        const MASK: &str = "•";
+        let offsets: Vec<_> = text
+            .grapheme_indices(true)
+            .map(|(i, _)| i)
+            .chain(std::iter::once(text.len()))
+            .collect();
+        options.wrap = false;
+        let mut layout = Self::styled(
+            system,
+            &MASK.repeat(offsets.len() - 1),
+            font,
+            width,
+            options,
+            &[],
+        );
+        let remap = |range: &mut Range<usize>, metrics: &mut TextMetrics| {
+            let start = offsets[range.start / MASK.len()];
+            for (i, _) in &mut metrics.carets {
+                *i = offsets[(range.start + *i) / MASK.len()] - start;
+            }
+            *range = start..offsets[range.end / MASK.len()];
+        };
+        for line in &mut layout.lines {
+            remap(&mut line.range, &mut line.metrics);
+            for run in &mut line.runs {
+                remap(&mut run.range, &mut run.metrics);
+            }
+        }
+        layout
+    }
+}

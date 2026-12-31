@@ -70,6 +70,8 @@ pub enum Event {
         repeat: bool,
     },
     Text(String),
+    Edit(crate::TextEdit),
+    TextCommand(crate::TextCommand),
     Preedit {
         text: String,
         selection: Option<Range<usize>>,
@@ -125,6 +127,11 @@ pub struct SemanticNode {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
+    pub options: crate::FieldOptions,
+    pub line_height: f32,
+    pub align: crate::TextAlign,
+    pub rtl: bool,
+    pub reversed: bool,
     pub text: String,
     pub selection: Range<usize>,
     pub bounds: Rect,
