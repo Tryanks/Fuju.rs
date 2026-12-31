@@ -83,8 +83,11 @@ The [bundled client](../src/remote/client/) comes from
 The Rust host implements the subset of protocol version 4 described here.
 It serves a single window surface per page. In-tree overlays use that same
 surface. Native fields receive the same transforms and clips as painted text. The
-host does not provide separate popup surfaces, browser file services, file
-drops, fullscreen requests, embedded WebViews or font downloads.
+page can request fullscreen on the browser host. The browser decides
+whether to accept. Language, insets and color, contrast and motion preferences
+update the window's signals. The bundled client reports preference changes
+through the appearance callback. The host does not provide separate popup
+surfaces, browser file services, file drops, embedded WebViews or font downloads.
 
 The transport test uses a loopback socket. Run the remote tests with
 `cargo test --no-default-features --features remote-web --lib remote::`.

@@ -69,7 +69,8 @@ pub(super) struct Callback {
 }
 
 pub(super) enum Input {
-    Hello(Size, f32, i32),
+    Hello(Size, f32, i32, String),
+    Language(String),
     Callback(Callback),
     Sync(i32),
     Clipboard {
@@ -101,6 +102,22 @@ impl Reader<'_> {
         } else {
             Err(invalid())
         }
+    }
+    // The client writes an unprefixed UTF-16 list: locale, hour cycle,
+    // then the preferred browser languages in preference order.
+    fn language(&self) -> io::Result<String> {
+        if self.0.len() > 16_384 || !self.0.len().is_multiple_of(2) {
+            return Err(invalid());
+        }
+        let units = self
+            .0
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .take_while(|p| u16::from_le_bytes(**p) != 44)
+            .map(|p| u16::from_le_bytes(*p))
+            .collect::<Vec<_>>();
+        String::from_utf16(&units).map_err(|_| invalid())
     }
     fn string(&mut self) -> io::Result<Vec<u16>> {
         let len = self.int()?;
@@ -145,7 +162,7 @@ impl Input {
                 r.number()?; // physical width and height
                 let (size, scale) = viewport(w, h, r.number()?)?;
                 // Optional locale follows.
-                return Ok(Self::Hello(size, scale, features));
+                return Ok(Self::Hello(size, scale, features, r.language()?));
             }
             2 => {
                 let slot = r.byte()?;
@@ -173,6 +190,7 @@ impl Input {
                 })
             }
             3 if r.int()? == WINDOW => Self::Refused,
+            4 => Self::Language(r.language()?),
             20 => Self::Sync(r.int()?),
             40 if buf.len() >= 8 && buf.len().is_multiple_of(2) => {
                 let status = r.byte()?;

@@ -80,23 +80,28 @@ fn serve_page(
                 Err(e) => return Err(io::Error::other(e)),
             };
             if let Some(p) = &mut page {
-                if !p.dispatch(input, title)? {
+                if !p.dispatch(input)? {
                     return Ok(());
                 }
-            } else if let Input::Hello(size, scale, features) = input {
+            } else if let Input::Hello(size, scale, features, language) = input {
                 page = Some(Page::new(
                     build,
                     title,
                     size,
                     scale,
                     features,
+                    language,
                     waker.clone(),
                 ));
             } else {
                 return Err(invalid());
             }
             if let Some(page) = &mut page {
-                page.send(&mut socket)?
+                page.send(&mut socket)?;
+                if page.ended {
+                    let _ = socket.close(None);
+                    return Ok(());
+                }
             }
         }
         let needed = if pending(socket.flush())? {
@@ -129,7 +134,21 @@ fn pending(r: tungstenite::Result<()>) -> io::Result<bool> {
     }
 }
 
+fn preferences(flags: i32) -> crate::Preferences {
+    crate::Preferences {
+        colors: if flags & 16 != 0 {
+            crate::ColorScheme::Dark
+        } else {
+            crate::ColorScheme::Light
+        },
+        high_contrast: flags & 32 != 0,
+        reduce_motion: flags & 64 != 0,
+    }
+}
+
 struct Page {
+    title: String,
+    ended: bool,
     app: App,
     dom: Dom,
     mirror: Mirror,
@@ -148,6 +167,7 @@ impl Page {
         size: Size,
         scale: f32,
         features: i32,
+        language: String,
         waker: Arc<Waker>,
     ) -> Self {
         let mut app = App::new(build);
@@ -158,7 +178,12 @@ impl Page {
         app.set_waker(move || {
             let _ = waker.wake();
         });
-        app.resize(size, scale);
+        app.set_language(language);
+        app.update_window(|info| {
+            info.preferences = preferences(features);
+            info.size = size;
+            info.scale = scale;
+        });
         let mut dom = Dom::default();
         dom.size = size;
         let mut hello = Bytes(vec![1]);
@@ -171,6 +196,8 @@ impl Page {
         window.string(title);
         dom.messages.push(window);
         let mut page = Self {
+            title: title.to_owned(),
+            ended: false,
             app,
             dom,
             mirror: Mirror::default(),
@@ -221,7 +248,7 @@ impl Page {
         msg.float((delay.as_secs_f32() * 1000.).max(1.));
         self.dom.messages.push(msg);
     }
-    fn present(&mut self, title: &str) {
+    fn present(&mut self) {
         self.app.tick();
         self.dom.focused = self.app.focused();
         self.app.paint(&mut self.dom);
@@ -254,14 +281,15 @@ impl Page {
             self.app.semantics(),
             &self.dom.fields,
             self.dom.size,
-            title,
+            &self.title,
             &mut self.dom.messages,
         );
     }
-    fn dispatch(&mut self, input: Input, title: &str) -> io::Result<bool> {
+    fn dispatch(&mut self, input: Input) -> io::Result<bool> {
         match input {
             Input::Hello(..) => return Err(invalid()),
             Input::Other => {}
+            Input::Language(language) => self.app.set_language(language),
             Input::Clipboard { id, last, units } => {
                 if id == self.reads
                     && let Some((target, text)) = &mut self.paste
@@ -286,7 +314,7 @@ impl Page {
                 // A pointer or Tab may have created a field. Apply the focus
                 // before releasing keys the client has held in the meantime.
                 if self.app.needs_frame() {
-                    self.present(title)
+                    self.present()
                 }
                 self.dom
                     .fields
@@ -299,11 +327,11 @@ impl Page {
                         .fields
                         .report(&mut self.app, &c, &mut self.dom.messages)?;
                     self.request();
-                } else if !matches!(c.slot, 0..=6 | 13 | 15 | 20) {
+                } else if !matches!(c.slot, 0..=6 | 10 | 13..=16 | 20) {
                     return Ok(true);
                 } else if c.args.first() != Some(&f64::from(WINDOW)) {
                     return Err(invalid());
-                } else if !self.callback(c, title)? {
+                } else if !self.callback(c)? {
                     return Ok(false);
                 }
             }
@@ -321,18 +349,48 @@ impl Page {
             msg.byte(cursor as u8);
             self.dom.messages.push(msg);
         }
+        self.apply_requests();
         self.schedule();
         Ok(true)
     }
 
-    fn callback(&mut self, c: Callback, title: &str) -> io::Result<bool> {
+    fn apply_requests(&mut self) {
+        use crate::WindowRequest;
+        for request in self.app.take_window_requests() {
+            match request {
+                WindowRequest::Title(title) => {
+                    self.title = title;
+                    let mut msg = Bytes::message(7, WINDOW);
+                    msg.string(&self.title);
+                    self.dom.messages.push(msg);
+                    self.request();
+                }
+                WindowRequest::Fullscreen(value) => {
+                    let mut msg = Bytes::message(13, WINDOW);
+                    msg.byte(if value { 3 } else { 0 });
+                    self.dom.messages.push(msg);
+                }
+                WindowRequest::RequestClose if !self.app.allow_close() => {}
+                WindowRequest::Close | WindowRequest::RequestClose => {
+                    let mut bye = Bytes(vec![11]);
+                    bye.string("The application closed this page.");
+                    self.dom.messages.push(bye);
+                    self.ended = true;
+                    return;
+                }
+                WindowRequest::Redraw => self.request(),
+                WindowRequest::Focus | WindowRequest::Host(_) => {}
+            }
+        }
+    }
+    fn callback(&mut self, c: Callback) -> io::Result<bool> {
         let a = &c.args;
         let input = match (c.slot, a.len()) {
             (0, 2) => {
                 if self.requested || self.delayed.is_some() {
                     self.requested = false;
                     self.delayed = None;
-                    self.present(title);
+                    self.present();
                 }
                 return Ok(true);
             }
@@ -486,7 +544,31 @@ impl Page {
                 }
             }
             (6, 2) => Event::WindowFocus(a[1] != 0.),
-            (13, 1) => return Ok(false),
+            (10, 2) => {
+                self.app
+                    .update_window(|w| w.preferences = preferences(a[1] as i32));
+                return Ok(true);
+            }
+            (13, 1) => return Ok(!self.app.allow_close()),
+            (14, 9) => {
+                let insets = |i: usize| {
+                    crate::Edges::new(
+                        a[i + 3] as f32,
+                        a[i] as f32,
+                        a[i + 1] as f32,
+                        a[i + 2] as f32,
+                    )
+                };
+                self.app.update_window(|w| {
+                    w.safe_area = insets(1);
+                    w.keyboard = insets(5);
+                });
+                return Ok(true);
+            }
+            (16, 2) => {
+                self.app.update_window(|w| w.fullscreen = a[1] == 3.);
+                return Ok(true);
+            }
             (15, 5) => {
                 self.mirror.action(
                     &mut self.app,
@@ -497,7 +579,7 @@ impl Page {
                 );
                 return Ok(true);
             }
-            (0..=6 | 13 | 15 | 20, _) => return Err(invalid()),
+            (0..=6 | 10 | 13..=16 | 20, _) => return Err(invalid()),
             _ => return Ok(true),
         };
         self.app.event(input);

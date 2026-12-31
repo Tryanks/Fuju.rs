@@ -10,6 +10,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Mirror {
     previous: Vec<SemanticNode>,
+    title: String,
     size: Option<Size>,
     ids: HashMap<u64, NodeId>,
     fields: HashMap<NodeId, i32>,
@@ -28,9 +29,14 @@ impl Mirror {
             .iter()
             .filter_map(|n| Some((n.id, fields.id(n.id)?)))
             .collect();
-        if self.previous == nodes && self.size == Some(size) && self.fields == inputs {
+        if self.title == title
+            && self.previous == nodes
+            && self.size == Some(size)
+            && self.fields == inputs
+        {
             return;
         }
+        title.clone_into(&mut self.title);
         self.ids.clear();
         self.ids.extend(nodes.iter().map(|n| (n.id.to_u64(), n.id)));
         self.fields = inputs;

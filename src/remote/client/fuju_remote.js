@@ -1024,6 +1024,7 @@
     if (ended) return;
     ended = true;
     window.removeEventListener('languagechange', languageChanged);
+    for (const query of appearanceQueries) query.removeEventListener?.('change', appearanceChanged);
     for (const id of Array.from(core.popups.keys())) core.guard(() => core.destroyPopup(id));
     for (const id of Array.from(core.windows.keys())) core.guard(() => core.destroyWindow(id));
     host.removeAttribute('data-fuju-loading');
@@ -1046,11 +1047,26 @@
     send(withLocale(LOCALE, 1).buffer);
   }
 
-  function hello(flags) {
+  // Fuju.rs also observes changes after the v4 handshake.
+  const appearanceQueries = globalThis.matchMedia ? [
+    '(prefers-color-scheme: dark)', '(prefers-contrast: more)',
+    '(forced-colors: active)', '(prefers-reduced-motion: reduce)'
+  ].map(q => matchMedia(q)) : [];
+
+  function appearanceChanged() {
+    for (const id of core.windows.keys()) sendCallback(core.APPEARANCE, [id, appearance(0)], []);
+  }
+
+  function appearance(flags) {
     const q = (query) => globalThis.matchMedia && matchMedia(query).matches;
     if (q('(prefers-color-scheme: dark)')) flags |= 16;
     if (q('(prefers-contrast: more)') || q('(forced-colors: active)')) flags |= 32;
     if (q('(prefers-reduced-motion: reduce)')) flags |= 64;
+    return flags;
+  }
+
+  function hello(flags) {
+    flags = appearance(flags);
     const rect = host.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
     const dv = withLocale(HELLO, 1 + 2 + 4 + 5 * 8);
@@ -1074,6 +1090,7 @@
     opened = true;
     send(hello(flags));
     window.addEventListener('languagechange', languageChanged);
+    for (const query of appearanceQueries) query.addEventListener?.('change', appearanceChanged);
     sendFeatures();
   };
   socket.onmessage = (e) => {

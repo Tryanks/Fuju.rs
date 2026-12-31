@@ -609,6 +609,13 @@ addToLibrary({
       input.removeAttribute('aria-hidden');
     },
 
+    hideInactiveInput(input) {
+      if (document.activeElement !== input && !input.hasAttribute('aria-hidden')) {
+        input.setAttribute('aria-hidden', 'true');
+        input.removeAttribute('aria-label');
+      }
+    },
+
     fieldScrolls(target, dx, dy) {
       if (!FujuDomWeb.isNativeFieldTarget(target) || target.tagName !== 'TEXTAREA') return false;
       const canY = dy < 0 ? target.scrollTop > 0 : dy > 0 && target.scrollTop + target.clientHeight < target.scrollHeight - 1;
@@ -763,10 +770,7 @@ addToLibrary({
         FujuDomWeb.setFocus(w, document.hasFocus());
       });
       on('blur', () => queueMicrotask(() => {
-        if (document.activeElement !== input) {
-          input.setAttribute('aria-hidden', 'true');
-          input.removeAttribute('aria-label');
-        }
+        FujuDomWeb.hideInactiveInput(input);
         if (!FujuDomWeb.windowOwnsFocus(w)) FujuDomWeb.setFocus(w, false);
       }));
       on('paste', (e) => FujuDomWeb.onPaste(w, e));
@@ -1235,6 +1239,10 @@ addToLibrary({
       FujuDomWeb.a11yAnnounce(w, root, data.announce);
       const active = document.activeElement;
       if (active === w.input || active === w.password) FujuDomWeb.exposeHiddenInput(w, active);
+      // In an inactive web view focus() can change activeElement without a blur event.
+      // Do not leave a second text box exposed after focus moves to the mirror.
+      FujuDomWeb.hideInactiveInput(w.input);
+      FujuDomWeb.hideInactiveInput(w.password);
     },
 
     a11yDestroy(w) {
