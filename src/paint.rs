@@ -3,6 +3,8 @@ use crate::{Field, NodeId};
 use std::sync::Arc;
 mod geometry;
 pub use geometry::*;
+mod vector;
+pub use vector::*;
 #[derive(Debug, Default, Copy, Clone, PartialEq)]
 pub struct Point {
     pub x: f32,
@@ -307,6 +309,7 @@ pub struct Path {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Paint {
+    Vector(Arc<Vector>),
     Panel {
         rect: Rect,
         color: Color,
@@ -396,24 +399,17 @@ impl PaintTarget for Scene {
     fn end(&mut self) {}
 }
 
-pub fn rasterize_path(path: &Path, stroke: f32, scale: f32) -> Option<(Rect, Image)> {
-    use tiny_skia::{FillRule, PathBuilder, Pixmap, Stroke, Transform};
-    if !scale.is_finite() || scale <= 0. {
+fn path_surface(
+    path: &tiny_skia::Path,
+    reach: f32,
+    scale: f32,
+) -> Option<(Rect, tiny_skia::Pixmap, tiny_skia::Transform)> {
+    use tiny_skia::{Pixmap, Transform};
+    if !scale.is_finite() || scale <= 0. || !reach.is_finite() {
         return None;
     }
-    let mut b = PathBuilder::new();
-    for v in &path.verbs {
-        match *v {
-            Verb::Move(p) => b.move_to(p.x, p.y),
-            Verb::Line(p) => b.line_to(p.x, p.y),
-            Verb::Quad(p, q) => b.quad_to(p.x, p.y, q.x, q.y),
-            Verb::Cubic(p, q, r) => b.cubic_to(p.x, p.y, q.x, q.y, r.x, r.y),
-            Verb::Close => b.close(),
-        }
-    }
-    let path = b.finish()?;
     let a = path.bounds();
-    let pad = stroke.max(0.) * 2. + 1. / scale;
+    let pad = reach + 1. / scale;
     let x = a.x() - pad;
     let y = a.y() - pad;
     let w = ((a.width() + 2. * pad) * scale).ceil() as u32;
@@ -421,8 +417,16 @@ pub fn rasterize_path(path: &Path, stroke: f32, scale: f32) -> Option<(Rect, Ima
     if (w as u64) * (h as u64) > 16_777_216 {
         return None;
     }
-    let mut pix = Pixmap::new(w, h)?;
+    let pix = Pixmap::new(w, h)?;
     let tr = Transform::from_row(scale, 0., 0., scale, -x * scale, -y * scale);
+    Some((Rect::new(x, y, w as f32 / scale, h as f32 / scale), pix, tr))
+}
+
+pub fn rasterize_path(path: &Path, stroke: f32, scale: f32) -> Option<(Rect, Image)> {
+    use tiny_skia::{FillRule, Stroke};
+    let path = path.outline()?;
+    let (bounds, mut pix, tr) = path_surface(&path, stroke.max(0.) * 2., scale)?;
+    let (w, h) = (pix.width(), pix.height());
     let mut brush = tiny_skia::Paint::default();
     brush.set_color_rgba8(255, 255, 255, 255);
     if stroke > 0. {
@@ -443,8 +447,5 @@ pub fn rasterize_path(path: &Path, stroke: f32, scale: f32) -> Option<(Rect, Ima
     for p in pixels.as_chunks_mut::<4>().0 {
         p[..3].fill(255);
     }
-    Some((
-        Rect::new(x, y, w as f32 / scale, h as f32 / scale),
-        Image::rgba(w, h, pixels).ok()?,
-    ))
+    Some((bounds, Image::rgba(w, h, pixels).ok()?))
 }

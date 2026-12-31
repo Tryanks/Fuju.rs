@@ -76,9 +76,21 @@ impl Node {
                 shadow,
             });
         }
-        let color = if self.pressed { self.active } else { None }
-            .or(if self.hover { self.hot } else { None })
-            .unwrap_or(self.bg);
+        let over = if self.pressed { self.active } else { None }.or(if self.hover {
+            self.hot
+        } else {
+            None
+        });
+        let mut color = over.unwrap_or(self.bg);
+        if let Some(gradient) = &self.gradient
+            && over.is_none()
+        {
+            if color.a > 0 {
+                c.panel(rect, color, corners, Edges::ZERO, Color::TRANSPARENT);
+                color = Color::TRANSPARENT;
+            }
+            c.fill_brush(rect, corners, gradient.brush(rect));
+        }
         if color.a > 0 || self.border != Edges::ZERO {
             c.panel(rect, color, corners, self.border, self.border_color);
         }

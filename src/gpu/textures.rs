@@ -97,7 +97,7 @@ impl Textures {
                     color: *color,
                     scale: scale.to_bits(),
                 },
-                Paint::Path { .. } => {
+                Paint::Path { .. } | Paint::Vector(_) => {
                     let occurrence = self.paths.entry(draw.node).or_default();
                     *occurrence += 1;
                     Key::Path(draw.node, *occurrence)
@@ -143,6 +143,16 @@ impl Textures {
                     draw.opacity,
                     true,
                 ),
+                Paint::Vector(_) => instances.sprite(
+                    clip,
+                    item.rect,
+                    texture,
+                    item.texels,
+                    0.,
+                    Color::WHITE,
+                    draw.opacity,
+                    true,
+                ),
                 Paint::Path { color, .. } => {
                     instances.mask(clip, item.rect, texture, item.texels, *color, draw.opacity)
                 }
@@ -168,6 +178,13 @@ impl Textures {
             Paint::Image { image, .. } | Paint::ImageRegion { image, .. } => {
                 (Some((Rect::default(), image.clone())), false, true)
             }
+            Paint::Vector(v) => {
+                let Some((rect, pix)) = v.pixmap(scale) else {
+                    return Ok(None);
+                };
+                let image = Image::rgba(pix.width(), pix.height(), pix.take())?;
+                (Some((rect, image)), false, true)
+            }
             Paint::Path { path, stroke, .. } => {
                 (crate::rasterize_path(path, *stroke, scale), true, true)
             }
@@ -178,7 +195,7 @@ impl Textures {
         };
         // Oversized images are filtered by fit_texture, so premultiply
         // before that resize as well as before GPU sampling.
-        if !mask {
+        if !mask && !matches!(draw.paint, Paint::Vector(_)) {
             crate::instances::premultiply(Arc::make_mut(&mut image.pixels));
         }
         let max = device.limits().max_texture_dimension_2d;

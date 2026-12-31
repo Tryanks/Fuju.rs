@@ -52,6 +52,7 @@ pub(crate) trait Device {
     fn texture(&self, w: u32, h: u32, color: bool) -> Result<Self::Texture, String>;
 }
 
+type VectorCache = HashMap<(usize, u32), (Arc<crate::Vector>, Rect, Tile)>;
 type ImageCache = HashMap<(usize, u32, u32), (Arc<[u8]>, Tile)>;
 
 // Paths can occur many times in a scene (for example, identical icons in
@@ -90,6 +91,7 @@ pub(crate) struct Atlas<T> {
     bytes: usize,
     // Keep the Arc alive while its allocation address is a cache key.
     images: ImageCache,
+    vectors: VectorCache,
     paths: HashMap<(u64, u32, u32), (Path, Rect, Tile)>,
     glyphs: HashMap<GlyphKey, Option<Tile>>,
 }
@@ -103,6 +105,7 @@ impl<T> Atlas<T> {
             shelves: Default::default(),
             bytes: 0,
             images: HashMap::new(),
+            vectors: HashMap::new(),
             paths: HashMap::new(),
             glyphs: HashMap::new(),
         }
@@ -260,7 +263,10 @@ impl<T> Atlas<T> {
     ) -> Result<(), String> {
         // Never evict tiles referenced by this frame. Outstanding GPU work
         // holds native resource references until the command buffer completes.
-        if self.bytes > MAX_BYTES || self.paths.len() > 2048 || self.glyphs.len() > 128 * 1024 {
+        if self.bytes > MAX_BYTES
+            || self.paths.len() + self.vectors.len() > 2048
+            || self.glyphs.len() > 128 * 1024
+        {
             *self = Self::new();
         }
         self.uploads.clear();
@@ -280,6 +286,39 @@ impl<T> Atlas<T> {
                 continue;
             }
             match &draw.paint {
+                Paint::Vector(vector) => {
+                    let [a, b, c, d] = instances.clips[clip as usize].transform;
+                    let scale = a.hypot(b).max(c.hypot(d)).clamp(0.001, 64.);
+                    let key = (Arc::as_ptr(vector) as usize, scale.to_bits());
+                    let (rect, tile) = if let Some((_, rect, tile)) = self.vectors.get(&key) {
+                        (*rect, *tile)
+                    } else {
+                        let Some((rect, pix)) = vector.pixmap(scale) else {
+                            continue;
+                        };
+                        // tiny-skia already supplies premultiplied RGBA.
+                        let tile = self.upload(
+                            device,
+                            pix.width(),
+                            pix.height(),
+                            true,
+                            pix.data(),
+                            Point::ZERO,
+                        )?;
+                        self.vectors.insert(key, (vector.clone(), rect, tile));
+                        (rect, tile)
+                    };
+                    instances.sprite(
+                        clip,
+                        rect,
+                        tile.texture,
+                        tile.rect,
+                        0.,
+                        Color::WHITE,
+                        draw.opacity,
+                        true,
+                    );
+                }
                 Paint::ImageRegion { image, .. } if image.is_valid() => {
                     let tile = self.image(device, image)?;
                     instances.image_region(draw, clip, tile.texture, tile.rect);

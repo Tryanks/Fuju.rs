@@ -222,6 +222,7 @@ pub(crate) struct Node {
     pub draw_clip: Rect,
     pub color: Option<Color>,
     pub bg: Color,
+    pub gradient: Option<LinearGradient>,
     pub hot: Option<Color>,
     pub active: Option<Color>,
     pub opacity: f32,
@@ -350,6 +351,7 @@ impl Tree {
             draw_clip: Rect::default(),
             color: None,
             bg: Color::TRANSPARENT,
+            gradient: None,
             hot: None,
             active: None,
             opacity: 1.,
@@ -800,6 +802,10 @@ impl View<'_> {
     }
     pub fn background(self, c: impl Input<Color>) -> Self {
         self.prop(c, false, |n, c| n.bg = c)
+    }
+    /// A size-relative background above the solid base and below the border.
+    pub fn gradient(self, gradient: impl Input<LinearGradient>) -> Self {
+        self.prop(gradient, false, |n, v| n.gradient = Some(v))
     }
     pub fn hover(self, c: Color) -> Self {
         self.modify(|n| n.hot = Some(c))

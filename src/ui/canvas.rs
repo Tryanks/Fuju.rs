@@ -141,3 +141,28 @@ impl Canvas<'_> {
         }
     }
 }
+
+impl Canvas<'_> {
+    pub fn vector(&mut self, vector: impl Into<Arc<Vector>>) {
+        let vector = vector.into();
+        if !vector.is_empty() {
+            self.draw(Paint::Vector(vector));
+        }
+    }
+    pub fn fill_brush(&mut self, rect: Rect, corners: Corners, brush: impl Into<Brush>) {
+        match brush.into() {
+            Brush::Solid(c) => self.panel(rect, c, corners, Edges::ZERO, Color::TRANSPARENT),
+            brush => {
+                let mut path = Path::new();
+                path.rounded_rect(rect, corners);
+                self.fill_path(path, brush, FillRule::NonZero);
+            }
+        }
+    }
+    pub fn fill_path(&mut self, path: Path, brush: impl Into<Brush>, rule: FillRule) {
+        self.vector(Vector::fill(path, brush, rule));
+    }
+    pub fn stroke_path(&mut self, path: Path, brush: impl Into<Brush>, stroke: Stroke) {
+        self.vector(Vector::stroke(path, brush, stroke));
+    }
+}

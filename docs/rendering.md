@@ -39,6 +39,40 @@ fit the result to the content box, tint it or select nearest sampling.
 left, top, right and bottom widths. `View::shadows` draws outer shadows before
 the box and inset shadows above the background and image.
 
+## Paths and gradients
+
+A path can contain several contours. Use `Canvas::fill_path` with
+`FillRule::NonZero` or `EvenOdd`, or draw a stroke with caps, joins and
+dashes. An odd number of dash lengths repeats twice. Coordinates, radii
+and dash lengths are in local units. `Path::arc` starts a contour and
+sweeps clockwise for positive angles in radians.
+
+```rust
+use fuju::prelude::*;
+
+fn meter(c: &mut Canvas) {
+    let mut arc = Path::new();
+    arc.arc(Point::new(20., 20.), 16., 0., std::f32::consts::PI);
+    c.stroke_path(arc, Color::hex(0x387dfa), Stroke {
+        width: 3.,
+        cap: LineCap::Round,
+        ..Stroke::default()
+    });
+}
+```
+
+A brush can provide a solid color, a linear gradient with two endpoints,
+or a radial gradient with a center and radius. Supply stops in increasing
+order from 0 to 1. For a background that resizes with the view, use
+`view.gradient(LinearGradient::new(90., left, right))`. This angle follows
+CSS in degrees. A gradient sits above the solid base and behind the border.
+Hover and pressed colors replace both background layers while active.
+
+`Canvas::vector` accepts a prebuilt `Arc<Vector>` for repeated draws.
+Native renderers cache a raster of the vector at its current scale. A
+single path surface is limited to 16,777,216 pixels. The browser receives
+path commands and gradient stops.
+
 ## Where a draw goes
 
 The UI walks its elements in paint order and calls a

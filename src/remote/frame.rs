@@ -6,8 +6,8 @@ use super::{
     wire::{Bytes, WINDOW, family},
 };
 use crate::{
-    Affine, ClipShape, Color, Draw, Field, Font, Image, NodeId, Paint, PaintTarget, Path, Point,
-    Rect, Size, Verb,
+    Affine, Brush, ClipShape, Color, Draw, Field, FillRule, Font, Image, NodeId, Paint,
+    PaintTarget, Path, Point, Rect, Size, Stroke, Verb,
 };
 use std::{collections::HashMap, fmt::Write, ops::Range};
 
@@ -459,11 +459,17 @@ impl Encoder {
                 color,
                 width,
             } => self.text(*origin, text, font, *color, *width),
+            Paint::Vector(v) => self.path(v.path(), v.brush(), v.rule(), v.stroke_style()),
             Paint::Path {
                 path,
                 color,
                 stroke,
-            } => self.path(path, *color, *stroke),
+            } => self.path(
+                path,
+                &Brush::Solid(*color),
+                FillRule::NonZero,
+                (*stroke > 0.).then(|| Stroke::new(*stroke)).as_ref(),
+            ),
         }
         if t != Affine::IDENTITY {
             self.ops.byte(15)
@@ -489,7 +495,7 @@ impl Encoder {
         self.string("");
         self.ops.byte(0);
     }
-    fn path(&mut self, path: &Path, color: Color, stroke: f32) {
+    fn path(&mut self, path: &Path, brush: &Brush, rule: FillRule, stroke: Option<&Stroke>) {
         let mut svg = String::new();
         for &v in &path.verbs {
             match v {
@@ -506,16 +512,49 @@ impl Encoder {
         self.ops.byte(19);
         self.ops.int(0);
         self.string(&svg);
-        self.ops.byte(0);
+        self.ops.byte(rule as u8);
         self.ops.floats([0., 0., 1., f32::NAN]);
-        self.ops.byte(0);
-        self.ops.byte((stroke > 0.) as u8);
-        if stroke > 0. {
-            self.ops.float(stroke);
+        self.ops.byte(match brush {
+            Brush::Solid(_) => 0,
+            Brush::Linear { .. } => 1,
+            Brush::Radial { .. } => 2,
+        });
+        if let Some(stroke) = stroke {
+            self.ops.byte(if stroke.dash.is_empty() { 1 } else { 3 });
+            self.ops.float(stroke.width);
+            self.ops.byte(stroke.join as u8);
+            self.ops.byte(stroke.cap as u8);
+            self.ops.float(stroke.miter_limit);
+            if !stroke.dash.is_empty() {
+                self.ops.float(stroke.dash_offset);
+                self.ops.int(stroke.dash.len() as i32);
+                for &interval in &stroke.dash {
+                    self.ops.float(interval);
+                }
+            }
+        } else {
             self.ops.byte(0);
-            self.ops.byte(0);
-            self.ops.float(4.)
         }
-        self.ops.color(color);
+        let stops = match brush {
+            Brush::Solid(c) => return self.ops.color(*c),
+            Brush::Linear { start, end, stops } => {
+                self.ops.floats([start.x, start.y, end.x, end.y]);
+                stops
+            }
+            Brush::Radial {
+                center,
+                radius,
+                stops,
+            } => {
+                self.ops
+                    .floats([*radius, 0., 0., *radius, center.x, center.y]);
+                stops
+            }
+        };
+        self.ops.int(stops.len() as i32);
+        for stop in stops {
+            self.ops.float(stop.offset);
+            self.ops.color(stop.color);
+        }
     }
 }

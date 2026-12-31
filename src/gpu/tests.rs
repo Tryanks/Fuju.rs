@@ -72,6 +72,19 @@ fn upload_paths_draw_and_rebind_arrays_that_grow() {
         stroke: 0.,
         color: Color::WHITE,
     }));
+    let mut contour = crate::Path::new();
+    contour.rounded_rect(r, crate::Corners::all(3.));
+    let brush = crate::LinearGradient::new(135., Color::BLACK, Color::WHITE).brush(r);
+    let mut gradient = draw(Paint::Vector(
+        crate::Vector::fill(contour, brush, crate::FillRule::NonZero).into(),
+    ));
+    gradient.clips = vec![crate::ClipShape {
+        bounds: r,
+        corners: crate::Corners::all(4.),
+        transform: Affine::rotate(0.175),
+    }]
+    .into();
+    scene.items.push(gradient);
     scene.items.push(draw(Paint::Text {
         text: "abc".into(),
         origin: Point::new(0., 18.),

@@ -103,3 +103,47 @@ fn fitted_crop_and_stacked_shadows_survive_the_node_cache() {
         if source == Rect::new(50., 5., 20., 20.))
     );
 }
+
+#[test]
+fn a_gradient_follows_the_resized_box_while_strokes_keep_local_coordinates() {
+    let mut size = None;
+    let mut app = App::new(|ui| {
+        let width = ui.state(90.5);
+        size = Some(width);
+        ui.canvas(|c| {
+            let mut path = Path::new();
+            path.arc(Point::new(12., 12.), 8., 0., std::f32::consts::PI);
+            c.stroke_path(
+                path,
+                Color::WHITE,
+                Stroke {
+                    width: 2.,
+                    join: LineJoin::Round,
+                    cap: LineCap::Round,
+                    dash: vec![4., 2., 1.],
+                    ..Stroke::default()
+                },
+            );
+        })
+        .width(width)
+        .height(40.)
+        .gradient(LinearGradient::new(90., Color::WHITE, Color::BLACK));
+    });
+    for w in [90.5, 148.25] {
+        app.update(|cx| size.unwrap().set(cx, w));
+        let scene = app.scene();
+        let (Paint::Vector(bg), Paint::Vector(arc)) =
+            (&scene.items[0].paint, &scene.items[1].paint)
+        else {
+            panic!("background precedes canvas")
+        };
+        let Brush::Linear { start, end, .. } = bg.brush() else {
+            panic!("gradient")
+        };
+        assert!((start.x).abs() < 0.001 && (end.x - w).abs() < 0.001);
+        assert_eq!(arc.stroke_style().unwrap().dash, [4., 2., 1., 4., 2., 1.]);
+        let (bounds, image) = arc.rasterize(1.5).unwrap();
+        assert!(bounds.contains(Point::new(12., 21.)));
+        assert!(image.is_valid() && bounds.width < 30.);
+    }
+}
