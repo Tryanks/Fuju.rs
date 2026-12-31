@@ -42,6 +42,10 @@ A host can use `App::drag_external`, `drop_external` and `cancel_drag` for paylo
 
 A popup owns an independent focus scope. Call `ui.popup(open, Some(anchor), build)` to align it to the anchor or pass `None` for a centered dialog. The popup keeps its logical parent's font and color and is arranged against the window. It flips above the anchor if needed. The first focusable descendant receives focus. Escape or an outside press closes the popup. Closing restores the previous focus if that element still exists.
 
+Use `popup_with` for finer control. `PopupOptions` can be a constant or a binding. Use `Placement::At` for a window-space point, or choose a side of a node, an alignment, a gap and a margin. A popup follows the anchor as it moves and stays hidden when that anchor has no visible area. A modal can supply a backdrop and refuse dismissal by Escape or an outside press. Enable `dismiss_on_blur` for a menu that should disappear when its window loses focus.
+
+A `NonModal` popup stays in its enclosing focus scope. An outside press can both dismiss it and activate the target. A `Passive` popup lets input through, including when it contains a focusable element. The top interactive popup in the active scope handles dismissal. An ordinary surface, such as a row being renamed in place, can also register `on_pointer_down_outside`. Return true to consume that press.
+
 ## Text
 
 Bind a `State<String>` to `text_field`. The editor owns selection and marked text. Preedit affects the displayed value and caret without changing the model. A commit writes through the state. Selection and composition offsets in the Rust API count UTF-8 bytes. The browser adapter translates the DOM's UTF-16 offsets.

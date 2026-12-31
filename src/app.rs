@@ -210,6 +210,25 @@ impl App {
             if n.viewport.is_empty() || n.effective_opacity <= 0. {
                 continue;
             }
+            if !after
+                && let Some(overlay) = n.overlay
+                && overlay.options.backdrop.a > 0
+            {
+                target.draw(&Draw {
+                    node: id,
+                    origin: Point::ZERO,
+                    transform: Affine::IDENTITY,
+                    clip: self.size.into(),
+                    opacity: 1.,
+                    paint: Paint::Quad {
+                        rect: self.size.into(),
+                        color: overlay.options.backdrop,
+                        radius: 0.,
+                        border: 0.,
+                        border_color: Color::TRANSPARENT,
+                    },
+                });
+            }
             let active = self.focus_stack.last().is_none_or(|&(scope, _)| {
                 let mut current = Some(id);
                 while let Some(node) = current {

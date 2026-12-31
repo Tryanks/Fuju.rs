@@ -13,6 +13,15 @@ impl Event {
                 button,
                 modifiers,
             },
+            Self::PointerDownOutside {
+                position,
+                button,
+                modifiers,
+            } => Self::PointerDownOutside {
+                position: map(position),
+                button,
+                modifiers,
+            },
             Self::PointerUp {
                 position,
                 button,
@@ -63,13 +72,21 @@ impl Event {
         }
     }
 }
+enum Dismiss {
+    Escape,
+    Outside(Option<NodeId>),
+    Blur,
+}
 impl App {
     pub(super) fn sync_overlays(&mut self) -> bool {
         let current: Vec<_> = {
             let t = self.tree.borrow();
             t.overlays
                 .iter()
-                .filter(|id| t.order.contains(id))
+                .filter(|&&id| {
+                    t.nodes[id].layout.visible
+                        && t.nodes[id].overlay.unwrap().options.mode == PopupMode::Modal
+                })
                 .copied()
                 .collect()
         };
@@ -97,7 +114,7 @@ impl App {
                 .copied()
                 .find(|id| {
                     let n = &t.nodes[*id];
-                    n.focusable && n.effective_enabled && self.path(Some(*id)).contains(&popup)
+                    n.focusable && n.effective_enabled && self.in_scope(*id)
                 })
                 .or(Some(popup));
         }
@@ -105,9 +122,30 @@ impl App {
         true
     }
     pub(super) fn in_scope(&self, id: NodeId) -> bool {
-        self.focus_stack
-            .last()
-            .is_none_or(|&(scope, _)| self.path(Some(id)).contains(&scope))
+        let t = self.tree.borrow();
+        if t.overlays.is_empty() {
+            return true;
+        }
+        let mut node = Some(id);
+        while let Some(k) = node {
+            let Some(n) = t.nodes.get(k) else {
+                return false;
+            };
+            if let Some(overlay) = n.overlay {
+                match overlay.options.mode {
+                    PopupMode::Passive => return false,
+                    PopupMode::Modal => {
+                        return self
+                            .focus_stack
+                            .last()
+                            .is_some_and(|&(scope, _)| scope == k);
+                    }
+                    PopupMode::NonModal => {}
+                }
+            }
+            node = n.parent;
+        }
+        self.focus_stack.is_empty()
     }
     pub(super) fn release_inactive_targets(&mut self) -> bool {
         let stale = |id| !self.available(id) || !self.in_scope(id);
@@ -125,14 +163,35 @@ impl App {
         }
         cancel || leave || blur
     }
-    fn dismiss(&mut self) -> bool {
-        let Some(&(id, _)) = self.focus_stack.last() else {
+    fn dismiss(&mut self, reason: Dismiss) -> bool {
+        let t = self.tree.borrow();
+        let Some(&id) = t.overlays.iter().rev().find(|&&id| {
+            let n = &t.nodes[id];
+            n.layout.visible && self.in_scope(id)
+        }) else {
             return false;
         };
-        let t = self.tree.borrow();
         let n = &t.nodes[id];
-        self.rt
-            .run(n.scope, |cx| n.overlay.unwrap().open.set(cx, false))
+        let popup = n.overlay.unwrap();
+        let options = popup.options;
+        let close = match reason {
+            Dismiss::Escape => options.dismiss_on_escape,
+            Dismiss::Blur => options.dismiss_on_blur,
+            Dismiss::Outside(hit) => {
+                if self.path(hit).contains(&id) {
+                    return false;
+                }
+                options.dismiss_on_outside
+            }
+        };
+        if close {
+            self.rt.run(n.scope, |cx| popup.open.set(cx, false));
+        }
+        match reason {
+            Dismiss::Outside(_) => options.mode == PopupMode::Modal,
+            Dismiss::Escape => close,
+            Dismiss::Blur => false,
+        }
     }
     /// Menu and command invocations follow the same logical focus chain as keys.
     pub fn action<A: 'static>(&mut self, action: A) -> bool {
@@ -169,7 +228,9 @@ impl App {
             if !n.fragment {
                 ids.push(id)
             }
-            if n.overlay.is_some() {
+            if n.overlay
+                .is_some_and(|p| p.options.mode == PopupMode::Modal)
+            {
                 break;
             }
             node = n.parent;
@@ -536,8 +597,43 @@ impl App {
             | Event::PointerMove(position)
             | Event::Scroll { position, .. } => {
                 let hit = self.hit_test(*position).filter(|&id| self.in_scope(id));
-                if hit.is_none() && matches!(event, Event::PointerDown { .. }) && self.dismiss() {
-                    return true;
+                if let Event::PointerDown {
+                    position,
+                    button,
+                    modifiers,
+                } = event
+                {
+                    if self.dismiss(Dismiss::Outside(hit)) {
+                        return true;
+                    }
+                    let path = self.path(hit);
+                    let listeners: Vec<_> = {
+                        let tree = self.tree.borrow();
+                        tree.order
+                            .iter()
+                            .rev()
+                            .copied()
+                            .filter(|&id| {
+                                tree.nodes[id].watches_outside
+                                    && !path.contains(&id)
+                                    && self.in_scope(id)
+                            })
+                            .collect()
+                    };
+                    self.pointer.target = hit;
+                    self.pointer.prevent = false;
+                    let outside = Event::PointerDownOutside {
+                        position,
+                        button,
+                        modifiers,
+                    };
+                    let handled = listeners
+                        .into_iter()
+                        .any(|id| self.send(id, &outside, false));
+                    self.pointer.target = None;
+                    if handled || std::mem::take(&mut self.pointer.prevent) {
+                        return true;
+                    }
                 }
                 let target = hit.filter(|&id| self.available(id));
                 if self.pointer.kind != PointerKind::Touch {
@@ -557,6 +653,7 @@ impl App {
             Event::WindowFocus(value) => {
                 self.window_focused = *value;
                 if !value {
+                    self.dismiss(Dismiss::Blur);
                     self.finish_drag(None);
                     self.cancel_contacts();
                     self.set_hover(None);
@@ -665,7 +762,7 @@ impl App {
                 if self.route(&path, &event) {
                     return true;
                 }
-                if key == "Escape" && self.dismiss() {
+                if key == "Escape" && self.dismiss(Dismiss::Escape) {
                     return true;
                 }
                 if key == "Tab" && !modifiers.ctrl && !modifiers.meta {

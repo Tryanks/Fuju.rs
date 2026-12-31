@@ -24,6 +24,12 @@ pub enum Event {
         button: Button,
         modifiers: Modifiers,
     },
+    /// Direct notification for a surface watching presses outside its subtree.
+    PointerDownOutside {
+        position: Point,
+        button: Button,
+        modifiers: Modifiers,
+    },
     PointerUp {
         position: Point,
         button: Button,

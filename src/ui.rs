@@ -172,6 +172,7 @@ pub(crate) struct Node {
     pub actions: Vec<ActionHandler>,
     pub drag_source: Option<crate::app::DragSource>,
     pub events: Vec<Handler>,
+    pub watches_outside: bool,
     pub capture: Vec<Handler>,
     pub clickable: bool,
     pub pressed: bool,
@@ -289,6 +290,7 @@ impl Tree {
             actions: vec![],
             drag_source: None,
             events: vec![],
+            watches_outside: false,
             capture: vec![],
             clickable: false,
             pressed: false,
@@ -859,6 +861,16 @@ impl View<'_> {
     pub fn on_event(self, f: impl FnMut(&mut Cx, &Event) -> bool + 'static) -> Self {
         self.modify(|n| n.events.push(Box::new(f)))
     }
+    /// Observe presses outside this subtree, even when the pressed target
+    /// cannot take focus. Return true to consume the press.
+    pub fn on_pointer_down_outside(
+        self,
+        mut handle: impl FnMut(&mut Cx, Button, Point) -> bool + 'static,
+    ) -> Self {
+        self.modify(|n| n.watches_outside = true).on_event(move |cx, event| {
+            matches!(event, Event::PointerDownOutside { button, position, .. } if handle(cx, *button, *position))
+        })
+    }
     pub fn on_capture(self, f: impl FnMut(&mut Cx, &Event) -> bool + 'static) -> Self {
         self.modify(|n| n.capture.push(Box::new(f)))
     }
@@ -886,34 +898,11 @@ pub(crate) use list::refresh_lists;
 use list_control::ListRequest;
 pub use list_control::{ListAlign, ListInfo, ListPosition, ListRow};
 
-#[derive(Clone, Copy)]
-pub(crate) struct Overlay {
-    pub open: State<bool>,
-    pub anchor: Option<NodeId>,
-}
+mod popup;
+use popup::Overlay;
+pub use popup::{Placement, PopupAlign, PopupMode, PopupOptions};
+
 pub(crate) type ActionHandler = Box<dyn FnMut(&mut Cx, &dyn std::any::Any) -> bool>;
-impl Ui<'_> {
-    /// A focus scope drawn above ordinary content. Anchor to a live node,
-    /// or pass None for a centered dialog. Escape and outside clicks close it.
-    pub fn popup(
-        &mut self,
-        open: State<bool>,
-        anchor: Option<NodeId>,
-        mut build: impl FnMut(&mut Ui) + 'static,
-    ) {
-        self.show(open, move |ui| {
-            ui.column(|ui| build(ui)).modify(|n| {
-                n.overlay = Some(Overlay { open, anchor });
-                n.style.position = taffy::Position::Absolute;
-                n.style.max_size = taffy::Size {
-                    width: percent(1.),
-                    height: percent(1.),
-                };
-                n.role = Role::Dialog;
-            });
-        })
-    }
-}
 impl View<'_> {
     /// Register an action on the path from the focused element to the window.
     pub fn on_action<A: 'static>(

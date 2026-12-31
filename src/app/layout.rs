@@ -264,25 +264,20 @@ impl Tree {
             }
             let l = node.layout.result;
             let popup = node.overlay.unwrap();
-            let p = if let Some(anchor) = popup.anchor {
-                if !self.order.contains(&anchor) {
-                    continue;
-                }
-                let a = self.nodes[anchor].bounds;
-                let y = if a.bottom() + l.size.height <= size.height {
-                    a.bottom()
-                } else {
-                    a.y - l.size.height
-                };
-                Point::new(a.x, y)
-            } else {
-                Point::new(
-                    (size.width - l.size.width) / 2.,
-                    (size.height - l.size.height) / 2.,
-                )
+            let Some(p) =
+                popup
+                    .options
+                    .position(size, Size::new(l.size.width, l.size.height), |id| {
+                        self.nodes
+                            .get(id)
+                            .filter(|n| n.layout.visible && !n.viewport.is_empty())
+                            .map(|n| n.bounds)
+                    })
+            else {
+                continue;
             };
-            let x = p.x.min(size.width - l.size.width).max(0.) - l.location.x;
-            let y = p.y.min(size.height - l.size.height).max(0.) - l.location.y;
+            let x = p.x - l.location.x;
+            let y = p.y - l.location.y;
             self.place(id, fonts, Affine::translate(x, y), size.into(), 1., true)
         }
     }

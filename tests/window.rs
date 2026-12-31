@@ -398,3 +398,82 @@ fn delayed_work_wakes_once_and_cannot_outlive_its_branch() {
     assert!(app.next_wake().is_none());
     app.advance(Duration::from_secs(80));
 }
+
+#[test]
+fn an_auxiliary_panel_and_a_passive_hint_share_a_locked_dialog() {
+    let mut states = None;
+    let mut app = App::new(|ui| {
+        let dialog = ui.state(true);
+        let panel = ui.state(true);
+        let hint = ui.state(true);
+        let pos = ui.state(Point::new(0., 0.));
+        let presses = ui.state(0);
+        let outside = ui.state(0);
+        states = Some((dialog, panel, pos, presses, outside));
+        ui.popup_with(
+            dialog,
+            PopupOptions {
+                dismiss_on_escape: false,
+                dismiss_on_outside: false,
+                ..Default::default()
+            },
+            move |ui| {
+                ui.text("Apply")
+                    .size(80., 40.)
+                    .test_id("apply")
+                    .on_activate(move |cx| {
+                        presses.update(cx, |n| *n += 1);
+                    });
+                ui.popup_with(
+                    panel,
+                    PopupOptions {
+                        mode: PopupMode::NonModal,
+                        placement: Placement::At(Point::new(0., 0.)),
+                        ..Default::default()
+                    },
+                    move |ui| {
+                        ui.text("Panel")
+                            .size(60., 25.)
+                            .on_pointer_down_outside(move |cx, _, _| {
+                                outside.update(cx, |n| *n += 1);
+                                false
+                            });
+                    },
+                );
+                ui.popup_with(
+                    hint,
+                    bind(move |rx| PopupOptions {
+                        mode: PopupMode::Passive,
+                        placement: Placement::At(pos.get(rx)),
+                        margin: 2.25,
+                        ..Default::default()
+                    }),
+                    |ui| {
+                        ui.text("Hint").size(60., 25.).focusable().test_id("hint");
+                    },
+                );
+            },
+        );
+    });
+    let (dialog, panel, pos, presses, outside) = states.unwrap();
+    app.resize(Size::new(260., 160.), 1.25);
+    app.flush();
+    let apply = app.find("apply").unwrap();
+    let tip = app.find("hint").unwrap();
+    assert_eq!(app.focused(), Some(apply));
+    assert_eq!(app.bounds(tip).unwrap().x, 2.25);
+    let p = app.bounds(apply).unwrap().origin() + Point::new(10., 10.);
+    app.update(|cx| pos.set(cx, p));
+    assert_eq!(app.bounds(tip).unwrap().origin(), p);
+    assert_eq!(app.hit_test(p), Some(apply));
+    click(&mut app, p);
+    assert_eq!(
+        app.peek(|rx| (panel.get(rx), presses.get(rx), outside.get(rx))),
+        (false, 1, 1)
+    );
+    click(&mut app, Point::ZERO);
+    app.event(key("Escape"));
+    app.event(key("Tab"));
+    assert!(app.peek(|rx| dialog.get(rx)));
+    assert_eq!(app.focused(), Some(apply));
+}
