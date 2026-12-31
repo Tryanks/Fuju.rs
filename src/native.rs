@@ -106,6 +106,9 @@ struct Surface {
     window: Arc<Window>,
     pointer: Point,
     mods: Modifiers,
+    pinch_scale: f32,
+    rotation: f32,
+    cursor: Cursor,
     ime: bool,
     spec: WindowSpec,
 }
@@ -162,6 +165,9 @@ impl Surface {
             adapter,
             pointer: Point::ZERO,
             mods: Modifiers::default(),
+            pinch_scale: 1.,
+            rotation: 0.,
+            cursor: Cursor::Default,
             spec,
             ime: false,
         };
@@ -216,6 +222,7 @@ impl Surface {
                         LogicalSize::new(c.width, c.height),
                     );
                 }
+                self.update_cursor();
                 self.update_access();
                 if self.spec.app.needs_frame() {
                     self.window.request_redraw()
@@ -230,7 +237,7 @@ impl Surface {
                     alt: s.alt_key(),
                     shift: s.shift_key(),
                 };
-                return Ok(());
+                Event::ModifiersChanged(self.mods)
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = pos(position);
@@ -260,20 +267,50 @@ impl Surface {
                     }
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                let notched = matches!(delta, MouseScrollDelta::LineDelta(..));
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => Point::new(-x * 32., -y * 32.),
                     MouseScrollDelta::PixelDelta(p) => Point::ZERO - pos(p),
                 };
-                Event::Scroll { position, delta }
+                app.wheel(
+                    position,
+                    delta,
+                    modifiers,
+                    notched,
+                    (!notched).then(|| touch_phase(phase)),
+                );
+                self.after_input();
+                return Ok(());
+            }
+            WindowEvent::PinchGesture { delta, phase, .. } if delta.is_finite() => {
+                if phase == TouchPhase::Started {
+                    self.pinch_scale = 1.;
+                    self.rotation = 0.;
+                }
+                self.pinch_scale = (self.pinch_scale * (1. + delta as f32)).clamp(0.001, 1000.);
+                Event::Pinch {
+                    phase: touch_phase(phase),
+                    center: position,
+                    scale: self.pinch_scale,
+                    rotation: self.rotation,
+                }
+            }
+            WindowEvent::RotationGesture { delta, phase, .. } if delta.is_finite() => {
+                if phase == TouchPhase::Started {
+                    self.pinch_scale = 1.;
+                    self.rotation = 0.;
+                }
+                self.rotation -= delta.to_radians();
+                Event::Pinch {
+                    phase: touch_phase(phase),
+                    center: position,
+                    scale: self.pinch_scale,
+                    rotation: self.rotation,
+                }
             }
             WindowEvent::Touch(t) => {
-                let phase = match t.phase {
-                    TouchPhase::Started => Touch::Start,
-                    TouchPhase::Moved => Touch::Move,
-                    TouchPhase::Ended => Touch::End,
-                    TouchPhase::Cancelled => Touch::Cancel,
-                };
+                let phase = touch_phase(t.phase);
                 app.touch(t.id, phase, pos(t.location));
                 self.after_input();
                 return Ok(());
@@ -333,7 +370,42 @@ impl Surface {
         self.after_input();
         Ok(())
     }
+    fn update_cursor(&mut self) {
+        let cursor = self.spec.app.cursor();
+        if self.cursor == cursor {
+            return;
+        }
+        self.cursor = cursor;
+        self.window.set_cursor_visible(cursor != Cursor::Hidden);
+        use winit::window::CursorIcon as Icon;
+        self.window.set_cursor(match cursor {
+            Cursor::Default | Cursor::Hidden => Icon::Default,
+            Cursor::Pointer => Icon::Pointer,
+            Cursor::Text => Icon::Text,
+            Cursor::VerticalText => Icon::VerticalText,
+            Cursor::Crosshair => Icon::Crosshair,
+            Cursor::Grab => Icon::Grab,
+            Cursor::Grabbing => Icon::Grabbing,
+            Cursor::NotAllowed => Icon::NotAllowed,
+            Cursor::Copy => Icon::Copy,
+            Cursor::Alias => Icon::Alias,
+            Cursor::ContextMenu => Icon::ContextMenu,
+            Cursor::Help => Icon::Help,
+            Cursor::Wait => Icon::Wait,
+            Cursor::Progress => Icon::Progress,
+            Cursor::Move => Icon::Move,
+            Cursor::ResizeHorizontal => Icon::EwResize,
+            Cursor::ResizeVertical => Icon::NsResize,
+            Cursor::ResizeNwSe => Icon::NwseResize,
+            Cursor::ResizeNeSw => Icon::NeswResize,
+            Cursor::ResizeColumn => Icon::ColResize,
+            Cursor::ResizeRow => Icon::RowResize,
+            Cursor::ZoomIn => Icon::ZoomIn,
+            Cursor::ZoomOut => Icon::ZoomOut,
+        });
+    }
     fn after_input(&mut self) {
+        self.update_cursor();
         if self.spec.app.needs_frame() {
             self.window.request_redraw()
         }
@@ -447,5 +519,14 @@ impl ApplicationHandler<Message> for Host {
             events.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
             Ok(())
         })
+    }
+}
+
+fn touch_phase(phase: TouchPhase) -> Touch {
+    match phase {
+        TouchPhase::Started => Touch::Start,
+        TouchPhase::Moved => Touch::Move,
+        TouchPhase::Ended => Touch::End,
+        TouchPhase::Cancelled => Touch::Cancel,
     }
 }

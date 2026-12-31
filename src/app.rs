@@ -6,6 +6,7 @@ use std::ops::Range;
 mod engine;
 pub use engine::LayoutChildren;
 pub(crate) use engine::LayoutNode;
+mod gestures;
 mod layout;
 mod route;
 
@@ -17,9 +18,10 @@ pub struct App {
     size: Size,
     scale: f32,
     focus: Option<NodeId>,
+    focus_path: Vec<NodeId>,
     hover: Option<NodeId>,
     pressed: Option<NodeId>,
-    touch: Option<route::Contact>,
+    pointer: gestures::Pointers,
     hover_path: Vec<NodeId>,
     clipboard: Option<String>,
     transfer: Option<(NodeId, edit::Transfer)>,
@@ -47,9 +49,10 @@ impl App {
             size: Size::new(800., 600.),
             scale: 1.,
             focus: None,
+            focus_path: vec![],
             hover: None,
             pressed: None,
-            touch: None,
+            pointer: Default::default(),
             hover_path: vec![],
             clipboard: None,
             transfer: None,
@@ -154,6 +157,7 @@ impl App {
                 || self.sync_overlays()
                 || self.release_inactive_targets()
                 || self.deliver_requests()
+                || self.report_scroll()
                 || self.publish_geometry()
             {
                 continue;
@@ -271,6 +275,7 @@ impl App {
             && n.scrollable
         {
             n.scroll = p;
+            n.scroll_source = ScrollSource::Program;
             t.changed = true
         }
     }

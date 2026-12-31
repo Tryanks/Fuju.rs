@@ -272,6 +272,9 @@ impl Deref for Tx<'_> {
 /// Event and task completion context, scoped to the owner of the callback.
 pub struct Cx<'a> {
     tx: Tx<'a>,
+    pub(crate) input: Option<crate::EventInfo>,
+    pub(crate) capture: bool,
+    pub(crate) prevent: bool,
     scope: ScopeId,
 }
 
@@ -289,6 +292,22 @@ impl DerefMut for Cx<'_> {
 }
 
 impl Cx<'_> {
+    /// Present only while handling routed input. The position is in window
+    /// coordinates. Positions in the event itself are local to the receiver.
+    pub fn event_info(&self) -> Option<&crate::EventInfo> {
+        self.input.as_ref()
+    }
+    /// Keep mouse movement and release routed to this receiver.
+    pub fn capture_pointer(&mut self) {
+        self.capture = true
+    }
+    /// Suppress default handling without stopping other event listeners.
+    pub fn prevent_default(&mut self) {
+        self.prevent = true
+    }
+    pub fn default_prevented(&self) -> bool {
+        self.prevent
+    }
     pub fn scope(&self) -> ScopeId {
         self.scope
     }
@@ -534,6 +553,9 @@ impl Runtime {
         self.enter(|rt| {
             f(&mut Cx {
                 tx: Tx { runtime: rt },
+                input: None,
+                capture: false,
+                prevent: false,
                 scope,
             })
         })

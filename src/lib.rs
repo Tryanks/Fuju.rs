@@ -34,9 +34,9 @@ pub mod webview;
 pub mod win;
 pub mod prelude {
     pub use crate::{
-        Affine, App, Button, Canvas, Color, Cx, Easing, Element, Event, Font, Geometry, Image,
-        Input, Invalidate, Keyed, LayoutChildren, Limits, ListAlign, ListInfo, ListPosition,
-        Modifiers, NodeId, Paint, PaintTarget, Point, Read, Rect, Role, Rx, Size, State, Target,
-        TextInput, TextSystem, Ui, View, bind,
+        Affine, App, Button, Canvas, Color, Cursor, Cx, Easing, Element, Event, Font, Geometry,
+        Image, Input, Invalidate, Keyed, LayoutChildren, Limits, ListAlign, ListInfo, ListPosition,
+        Modifiers, NodeId, Paint, PaintTarget, Point, PointerEvents, PointerKind, Read, Rect, Role,
+        Rx, ScrollSource, Size, State, Target, TextInput, TextSystem, Touch, Ui, View, bind,
     };
 }

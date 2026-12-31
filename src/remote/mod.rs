@@ -29,7 +29,9 @@ use tungstenite::{
     protocol::{Role, WebSocketConfig},
 };
 
-use crate::{App, Button, Event, Modifiers, Point, PortableFonts, Size, Ui};
+use crate::{
+    App, Button, Cursor, Event, Modifiers, Point, PointerKind, PortableFonts, Size, Touch, Ui,
+};
 use accessibility::Mirror;
 use frame::Dom;
 use wire::{Bytes, Callback, Input, VERSION, WINDOW, byte_offset, invalid, viewport};
@@ -125,6 +127,7 @@ struct Page {
     dom: Dom,
     mirror: Mirror,
     requested: bool,
+    cursor: Cursor,
     delayed: Option<std::time::Instant>,
     caret: Option<crate::Rect>,
     reads: i32,
@@ -161,6 +164,7 @@ impl Page {
             dom,
             mirror: Mirror::default(),
             requested: false,
+            cursor: Cursor::Default,
             delayed: None,
             caret: None,
             reads: 0,
@@ -277,7 +281,7 @@ impl Page {
                         .fields
                         .report(&mut self.app, &c, &mut self.dom.messages)?;
                     self.request();
-                } else if !matches!(c.slot, 0..=6 | 13 | 15) {
+                } else if !matches!(c.slot, 0..=6 | 13 | 15 | 20) {
                     return Ok(true);
                 } else if c.args.first() != Some(&f64::from(WINDOW)) {
                     return Err(invalid());
@@ -291,6 +295,13 @@ impl Page {
             m.byte(0);
             m.text(&text);
             self.dom.messages.push(m);
+        }
+        let cursor = self.app.cursor();
+        if self.cursor != cursor {
+            self.cursor = cursor;
+            let mut msg = Bytes::message(8, WINDOW);
+            msg.byte(cursor as u8);
+            self.dom.messages.push(msg);
         }
         self.schedule();
         Ok(true)
@@ -322,7 +333,31 @@ impl Page {
                     x => Button::Other(x as u16),
                 };
                 let modifiers = modifiers(a[8]);
-                match a[1] as i32 {
+                let device = match a[3] as i32 {
+                    0 => PointerKind::Mouse,
+                    1 => PointerKind::Touch,
+                    2 => PointerKind::Pen,
+                    _ => return Err(invalid()),
+                };
+                if device != PointerKind::Mouse && a[4] <= 1. {
+                    let phase = match a[1] as i32 {
+                        0 => Touch::Move,
+                        1 => Touch::Start,
+                        2 => Touch::End,
+                        3 => return Ok(true),
+                        4 => Touch::Cancel,
+                        _ => return Err(invalid()),
+                    };
+                    self.app.contact(
+                        a[2] as u64,
+                        device,
+                        phase,
+                        position,
+                        std::time::Instant::now(),
+                    );
+                    return Ok(true);
+                }
+                let event = match a[1] as i32 {
                     0 => Event::PointerMove(position),
                     1 => Event::PointerDown {
                         position,
@@ -337,6 +372,23 @@ impl Page {
                     3 => Event::PointerLeave,
                     4 => Event::PointerCancel,
                     _ => return Err(invalid()),
+                };
+                self.app.pointer_event(device, a[5] as u8, event);
+                return Ok(true);
+            }
+            (20, 6) => {
+                let phase = match a[1] as i32 {
+                    0 => Touch::Start,
+                    1 => Touch::Move,
+                    2 => Touch::End,
+                    3 => Touch::Cancel,
+                    _ => return Err(invalid()),
+                };
+                Event::Pinch {
+                    phase,
+                    center: Point::new(a[2] as f32, a[3] as f32),
+                    scale: a[4] as f32,
+                    rotation: (a[5] as f32).to_radians(),
                 }
             }
             (3, 8) => {
@@ -346,10 +398,14 @@ impl Page {
                     2 => Point::new(self.dom.size.width, self.dom.size.height),
                     _ => Point::new(1., 1.),
                 };
-                Event::Scroll {
+                self.app.wheel(
                     position,
-                    delta: Point::new(a[3] as f32 * unit.x, a[4] as f32 * unit.y),
-                }
+                    Point::new(a[3] as f32 * unit.x, a[4] as f32 * unit.y),
+                    modifiers(a[7]),
+                    a[6] != 0.,
+                    None,
+                );
+                return Ok(true);
             }
             (4, 6) if c.strings.len() == 2 => {
                 let key = String::from_utf16_lossy(&c.strings[1]);
@@ -434,7 +490,7 @@ impl Page {
                     .action(&mut self.app, a[1] as i32, a[2] as i32, a[3] as i32);
                 return Ok(true);
             }
-            (0..=6 | 13 | 15, _) => return Err(invalid()),
+            (0..=6 | 13 | 15 | 20, _) => return Err(invalid()),
             _ => return Ok(true),
         };
         self.app.event(input);

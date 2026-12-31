@@ -122,6 +122,10 @@ pub trait Element: 'static {
     fn paint(&self, _canvas: &mut Canvas<'_>) {}
     /// Draw above the children, for instance a selection or a focus ring.
     fn paint_after(&self, _canvas: &mut Canvas<'_>) {}
+    /// Override the inherited cursor on a region such as an inline link.
+    fn cursor(&self, _point: Point) -> Option<Cursor> {
+        None
+    }
     /// Refine the hit area within this element's local bounds.
     fn hit_test(&self, _point: Point, _size: Size) -> bool {
         true
@@ -163,6 +167,7 @@ pub(crate) struct Node {
     pub name: String,
     pub enabled: bool,
     pub focusable: bool,
+    pub tab_index: i32,
     pub selected: bool,
     pub actions: Vec<ActionHandler>,
     pub events: Vec<Handler>,
@@ -170,10 +175,16 @@ pub(crate) struct Node {
     pub clickable: bool,
     pub pressed: bool,
     pub hover: bool,
+    pub skip_input: bool,
+    pub pointer_events: PointerEvents,
+    pub cursor: Option<Cursor>,
     pub clip: bool,
     pub scrollable: bool,
+    pub user_scroll: bool,
     pub scroll: Point,
     pub scroll_max: Point,
+    pub scroll_source: ScrollSource,
+    pub reported_scroll: Point,
     pub transform: Affine,
     pub world: Affine,
     pub bounds: Rect,
@@ -216,6 +227,8 @@ pub struct Interaction {
     pub hovered: bool,
     pub pressed: bool,
     pub focused: bool,
+    pub focus_within: bool,
+    pub focus_visible: bool,
 }
 pub(crate) struct Tree {
     pub requests: State<Vec<Request>>,
@@ -270,6 +283,7 @@ impl Tree {
             name: String::new(),
             enabled: true,
             focusable: false,
+            tab_index: Default::default(),
             selected: false,
             actions: vec![],
             events: vec![],
@@ -277,10 +291,16 @@ impl Tree {
             clickable: false,
             pressed: false,
             hover: false,
+            skip_input: Default::default(),
+            pointer_events: Default::default(),
+            cursor: Default::default(),
             clip: false,
             scrollable: false,
+            user_scroll: true,
             scroll: Point::ZERO,
             scroll_max: Point::ZERO,
+            scroll_source: Default::default(),
+            reported_scroll: Default::default(),
             transform: Affine::IDENTITY,
             world: Affine::IDENTITY,
             bounds: Rect::default(),
@@ -430,6 +450,21 @@ impl Ui<'_> {
         });
         v
     }
+    /// Register window-wide key and action handlers, including when no
+    /// child is focused. Only the root builder can modify the window root.
+    pub fn root(&mut self) -> View<'_> {
+        assert_eq!(
+            self.parent,
+            self.tree.borrow().root,
+            "expected a window builder"
+        );
+        View {
+            rt: self.rt,
+            tree: self.tree.clone(),
+            id: self.parent,
+            scope: self.scope,
+        }
+    }
     pub fn column(&mut self, f: impl FnOnce(&mut Ui)) -> View<'_> {
         self.container(f)
     }
@@ -456,6 +491,20 @@ impl Ui<'_> {
             n.style.min_size.height = length(0.);
         })
     }
+    pub fn scroll_x(&mut self, f: impl FnOnce(&mut Ui)) -> View<'_> {
+        self.scroll(f).layout(|s| {
+            s.overflow.y = taffy::Overflow::Visible;
+            s.overflow.x = taffy::Overflow::Scroll;
+            s.min_size.width = length(0.);
+            s.flex_direction = taffy::FlexDirection::Row;
+        })
+    }
+    pub fn scroll_both(&mut self, f: impl FnOnce(&mut Ui)) -> View<'_> {
+        self.scroll(f).layout(|s| {
+            s.overflow.x = taffy::Overflow::Scroll;
+            s.min_size.width = length(0.);
+        })
+    }
     pub fn spacer(&mut self) -> View<'_> {
         self.add().grow()
     }
@@ -472,6 +521,7 @@ impl Ui<'_> {
     pub fn text_field(&mut self, value: State<String>) -> View<'_> {
         let mut v = self.add().role(Role::TextInput).modify(|n| {
             n.editor = Some(Editor::default());
+            n.cursor = Some(Cursor::Text);
             n.value = Some(value);
             n.clip = true;
             n.focusable = true;
@@ -756,6 +806,24 @@ impl View<'_> {
     pub fn enabled(self, v: impl Input<bool>) -> Self {
         self.prop(v, false, |n, v| n.enabled = v)
     }
+    pub fn cursor(self, cursor: impl Input<Cursor>) -> Self {
+        self.prop(cursor, false, |n, c| n.cursor = Some(c))
+    }
+    pub fn pointer_events(self, mode: impl Input<PointerEvents>) -> Self {
+        self.prop(mode, false, |n, m| n.pointer_events = m)
+    }
+    /// Disable user scrolling while allowing programmatic movement.
+    pub fn user_scroll(self, enabled: impl Input<bool>) -> Self {
+        self.prop(enabled, false, |n, b| n.user_scroll = b)
+    }
+    /// Positive indices precede ordinary tab stops. Negative indices opt out
+    /// of tab traversal while remaining focusable by code.
+    pub fn tab_index(self, index: i32) -> Self {
+        self.modify(|n| {
+            n.focusable = true;
+            n.tab_index = index
+        })
+    }
     pub fn focusable(self) -> Self {
         self.modify(|n| n.focusable = true)
     }
@@ -882,6 +950,9 @@ pub(crate) enum Request {
     Scroll(NodeId, Point),
     ScrollBy(NodeId, Point),
     List(NodeId, ListRequest),
+    Action(NodeId, Box<dyn std::any::Any>),
+    Hold(u64),
+    Fling(NodeId, u64, Point),
     Blur(NodeId),
 }
 
@@ -893,6 +964,14 @@ pub struct Target {
     requests: State<Vec<Request>>,
 }
 impl Target {
+    pub fn id(self) -> NodeId {
+        self.id
+    }
+    /// Send a typed action after the handler's borrow is released.
+    pub fn action(self, cx: &mut Cx, action: impl 'static + std::any::Any) {
+        self.requests
+            .update(cx, |q| q.push(Request::Action(self.id, Box::new(action))))
+    }
     pub fn focus(self, cx: &mut Cx) {
         self.requests
             .update(cx, |queue| queue.push(Request::Focus(self.id)))

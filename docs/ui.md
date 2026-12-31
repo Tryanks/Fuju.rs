@@ -26,9 +26,11 @@ A target can also request `blur`, `reveal` or `scroll_to`. For a live layout rea
 
 ## Input
 
-Register `on_capture` for interception and `on_event` for bubbling. A handler returns true to consume its event. Pointer positions arrive in element coordinates. Primary presses capture movement through release or cancellation. An `on_activate` surface is keyboard focusable. Tab and Shift+Tab traverse the current scope. Use `role`, `name`, `selected` and `enabled` to describe the control independently of its drawing. Use `View::interaction()` to read hover, press and focus state for a custom presentation.
+Register `on_capture` for interception and `on_event` for bubbling. Wheel events only bubble. `cx.event_info()` supplies window coordinates, target and current node IDs, pointer kind, modifiers and click count. Use `cx.capture_pointer()` on a primary press to take the capture, or `cx.prevent_default()` to suppress default handling while allowing other listeners to run. Decorate a subtree with `pointer_events(PointerEvents::None)` to let pointer hits through it. Set a cursor with `View::cursor` or implement `Element::cursor` for a region within an element. A handler returns true to consume its event. Pointer positions arrive in element coordinates. Primary presses capture movement through release or cancellation. An `on_activate` surface is keyboard focusable. Tab and Shift+Tab traverse the current scope. Use `role`, `name`, `selected` and `enabled` to describe the control independently of its drawing. Use `View::interaction()` to read hover, press and focus state for a custom presentation.
 
-Use `on_shortcut` for key combinations. For a menu command, register `on_action::<MyAction>` and send a value through `App::action`. It visits handlers on the focused path until one consumes it. Pointer, keyboard and menu handlers can call the same model methods.
+Positive `tab_index` values precede ordinary tab stops, in ascending order. Negative values keep a surface programmatically focusable and skip it on Tab. `interaction()` also reports focus within the subtree and whether to show a keyboard focus ring.
+
+Use `on_shortcut` for key combinations. Register handlers on `ui.root()` during window construction for events that also apply without a focused child. `Target::action` queues a typed action starting at a particular node without changing keyboard focus. For a menu command, register `on_action::<MyAction>` and send a value through `App::action`. It visits handlers on the focused path until one consumes it. Pointer, keyboard and menu handlers can call the same model methods.
 
 A popup owns an independent focus scope. Call `ui.popup(open, Some(anchor), build)` to align it to the anchor or pass `None` for a centered dialog. The popup keeps its logical parent's font and color and is arranged against the window. It flips above the anchor if needed. The first focusable descendant receives focus. Escape or an outside press closes the popup. Closing restores the previous focus if that element still exists.
 
@@ -85,7 +87,9 @@ Build `App::new`, install a text system, call `resize` and flush. The default `T
 
 ## Touch and clipboard
 
-The primary touch starts a press. Movement past six logical pixels in a scrollable region cancels the press and pans the first scrollable ancestor. Lifting the finger after a pan never activates a row. A custom host can drive the same behavior with `App::touch`.
+A primary touch starts a press. Movement past the touch slop (eight logical pixels by default) cancels the press in a scrollable region. The chosen scroller keeps the pan through release and momentum. The long-press delay and touch slop are available through `App::gesture_settings`. Consuming a raw `Touch` or a `LongPress` takes the contact away from tap recognition. `Pinch` reports the moving center, cumulative scale and clockwise rotation in radians. A host can supply touch IDs and timestamps through `App::contact`.
+
+`scroll`, `scroll_x` and `scroll_both` choose the axes. For a fixed inner viewport inside a flex scroller, set `layout(|s| s.flex_shrink = 0.)` to keep the parent from shrinking that viewport. A trackpad gesture with reported phases stays with the same viewport, while a new scroll at the edge can reach an outer viewport. Control or Meta with the wheel is left to the application's zoom handler. Use `Event::Scrolled` to observe actual changes and `ScrollSource::is_user` to distinguish user input from focus, layout and programmatic scrolling.
 
 The native host writes selected text before it removes a cut selection. If the system refuses the write, the selection and the undo history remain unchanged. Desktop hosts keep the clipboard connection open across events. On Linux the Wayland data control protocol requires compositor support. X11 is the fallback. Mobile clipboard shortcuts use UIPasteboard or Android ClipboardManager. The host has no built-in mobile touch editing menu.
 

@@ -295,7 +295,11 @@ impl Tree {
         mut opacity: f32,
         mut enabled: bool,
     ) {
+        let skipped = self.nodes[id]
+            .parent
+            .is_some_and(|parent| self.nodes[parent].skip_input);
         let n = &mut self.nodes[id];
+        n.skip_input = skipped || n.pointer_events == PointerEvents::None;
         if n.hidden || n.style.display == taffy::Display::None {
             return;
         }
@@ -327,7 +331,18 @@ impl Tree {
             n.effective_opacity = opacity;
             n.effective_enabled = enabled;
             if n.scrollable {
-                n.scroll_max = Point::new(l.scroll_width().max(0.), l.scroll_height().max(0.));
+                n.scroll_max = Point::new(
+                    if n.style.overflow.x == taffy::Overflow::Scroll {
+                        l.scroll_width().max(0.)
+                    } else {
+                        0.
+                    },
+                    if n.style.overflow.y == taffy::Overflow::Scroll {
+                        l.scroll_height().max(0.)
+                    } else {
+                        0.
+                    },
+                );
                 n.scroll.x = n.scroll.x.clamp(0., n.scroll_max.x);
                 n.scroll.y = n.scroll.y.clamp(0., n.scroll_max.y);
                 world = world * Affine::translate(-n.scroll.x, -n.scroll.y)
