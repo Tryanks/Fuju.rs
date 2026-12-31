@@ -232,3 +232,30 @@ fn a_custom_text_client_answers_native_queries_after_relayout() {
     app.event(Event::TextCommand(word));
     assert_eq!(app.text_input(id).unwrap().selection.cursor, 6);
 }
+
+#[test]
+fn a_native_batch_has_one_commit_even_when_a_selection_straddles_the_preedit() {
+    let mut inputs = None;
+    let mut app = App::new(|ui| {
+        let text = ui.state("😀旧".to_string());
+        let field = ui.text_field(text).filter_edit(|s| !s.contains('!')).id();
+        inputs = Some((text, field));
+    });
+    let (text, id) = inputs.unwrap();
+    app.focus(Some(id));
+    let original = app.text_input(id).unwrap();
+    let batch = |s: &str, a, c, m| TextEdit::buffer_from_utf16(s.into(), a, c, m);
+    assert!(batch("😀ping", 6, 1, Some(2..6)).is_none());
+    assert!(batch("😀ping", 6, 0, Some(1..4)).is_none());
+    assert!(app.apply_edit(id, batch("😀ping", 6, 0, Some(2..6)).unwrap()));
+    let draft = app.text_input(id).unwrap();
+    assert_eq!(draft.marked, Some(4..8));
+    assert_eq!(draft.selection, TextSelection::new(8, 0));
+    assert_eq!(app.peek(|rx| text.cloned(rx)), "😀旧");
+    assert!(!app.apply_edit(id, batch("😀!", 3, 3, None).unwrap()));
+    assert_eq!(app.text_input(id).unwrap(), draft);
+    assert!(app.apply_edit(id, batch("😀平", 3, 3, None).unwrap()));
+    assert_eq!(app.peek(|rx| text.cloned(rx)), "😀平");
+    assert!(app.apply_edit(id, TextEdit::Undo));
+    assert_eq!(app.text_input(id).unwrap(), original);
+}

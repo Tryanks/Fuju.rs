@@ -76,6 +76,8 @@ pub enum WindowRequest {
     Title(String),
     Fullscreen(bool),
     Focus,
+    /// Reopen a soft keyboard dismissed without changing editor focus.
+    ShowKeyboard(NodeId),
     Redraw,
     ReadClipboard {
         format: ClipboardFormat,

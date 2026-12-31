@@ -1,3 +1,4 @@
+pub(crate) mod ime;
 use jni::{JNIEnv, JavaVM, errors::Result, objects::JObject};
 
 pub(crate) fn with_context<T>(op: impl FnOnce(&mut JNIEnv, &JObject) -> Result<T>) -> Option<T> {
@@ -26,7 +27,6 @@ pub(crate) fn with_context<T>(op: impl FnOnce(&mut JNIEnv, &JObject) -> Result<T
 
 /// Android's event loop runs on a native thread. Resolve application classes
 /// using the current Activity's own loader, not the VM's bootstrap loader.
-#[cfg(feature = "webview")]
 pub(crate) fn with_activity<T>(
     activity: &winit::platform::android::activity::AndroidApp,
     class: &str,

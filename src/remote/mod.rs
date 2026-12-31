@@ -377,7 +377,7 @@ impl Page {
                     return;
                 }
                 WindowRequest::Redraw => self.request(),
-                WindowRequest::Focus | WindowRequest::Host(_) => {}
+                WindowRequest::Focus | WindowRequest::ShowKeyboard(_) | WindowRequest::Host(_) => {}
             }
         }
     }

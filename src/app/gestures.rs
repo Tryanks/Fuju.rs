@@ -489,6 +489,12 @@ impl App {
                             .iter()
                             .copied()
                             .find(|&i| self.tree.borrow().nodes[i].focusable);
+                        if let Some(id) = focus
+                            && self.focus == Some(id)
+                            && self.input_purpose().is_some()
+                        {
+                            self.queue_window_request(WindowRequest::ShowKeyboard(id));
+                        }
                         self.focus_inner(focus.or_else(|| self.focus_stack.last().map(|a| a.0)));
                     }
                     self.pointer_event(

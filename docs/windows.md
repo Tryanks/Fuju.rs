@@ -44,8 +44,8 @@ the desktop settings portal when available. It reads the language from
 `LC_ALL`, `LC_MESSAGES` or `LANG`. Android follows configuration and
 animator settings on activation and surface changes. NativeActivity
 reports the usable content rectangle as one set of insets, including
-any keyboard obstruction reported by the system. An Android shell that
-knows the keyboard separately can set `keyboard` as well. UIKit reports
+any keyboard obstruction reported by the system. The [Android input connection](android.md)
+reports `keyboard` separately on Android 11 and later. UIKit reports
 the docked keyboard independently from the safe area on iOS 15 and later.
 A host that needs additional platform settings can publish them through
 its own state and inbox.

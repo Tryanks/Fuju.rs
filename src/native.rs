@@ -16,6 +16,8 @@ use winit::{
 pub(crate) mod android;
 mod environment;
 mod images;
+#[cfg(any(test, target_os = "android"))]
+mod input;
 pub use images::decode_image;
 mod accessibility;
 mod clipboard;
@@ -109,6 +111,8 @@ enum Message {
     Quit,
     Run(WindowId, std::sync::Weak<()>, host::Posted),
     Wake(WindowId),
+    #[cfg(target_os = "android")]
+    AndroidInput(i64, android::ime::Update),
     #[cfg(any(target_vendor = "apple", target_os = "windows"))]
     Environment(WindowId),
     #[cfg(target_os = "linux")]
@@ -146,6 +150,8 @@ struct Surface {
     rotation: f32,
     cursor: Cursor,
     ime: Option<InputPurpose>,
+    #[cfg(target_os = "android")]
+    keyboard: Option<android::ime::Keyboard>,
     spec: WindowSpec,
 }
 /// Run the native host in a caller-built event loop. Configure platform
@@ -189,6 +195,11 @@ impl Surface {
         environment::observe(&window, proxy.clone());
         #[cfg(target_vendor = "apple")]
         let observer = environment::Observer::new(id, proxy.clone());
+        #[cfg(target_os = "android")]
+        let keyboard = {
+            use winit::platform::android::ActiveEventLoopExtAndroid;
+            android::ime::Keyboard::new(events.android_app(), proxy.clone())
+        };
         spec.app.set_waker(move || {
             let _ = proxy.send_event(HostEvent(Message::Wake(id)));
         });
@@ -219,6 +230,8 @@ impl Surface {
             cursor: Cursor::Default,
             spec,
             ime: None,
+            #[cfg(target_os = "android")]
+            keyboard,
         };
         #[cfg(all(target_os = "android", feature = "webview"))]
         {
@@ -283,6 +296,13 @@ impl Surface {
                 self.webviews.sync(&self.window, app)?;
                 let caret = app.caret();
                 let purpose = app.input_purpose();
+                #[cfg(target_os = "android")]
+                let purpose = if let Some(keyboard) = &mut self.keyboard {
+                    keyboard.sync(app)?;
+                    purpose.filter(|_| app.focused().and_then(|id| app.text_input(id)).is_none())
+                } else {
+                    purpose
+                };
                 if self.ime != purpose {
                     use winit::window::ImePurpose;
                     self.ime = purpose;
@@ -664,6 +684,19 @@ impl ApplicationHandler<HostEvent> for Host {
                         for s in &mut host.windows {
                             desktop.apply(s);
                             s.spec.app.flush();
+                        }
+                        return Ok(());
+                    }
+                    #[cfg(target_os = "android")]
+                    Message::AndroidInput(id, update) => {
+                        for surface in &mut host.windows {
+                            if let Some(k) = &mut surface.keyboard
+                                && k.id == id
+                            {
+                                k.receive(&mut surface.spec.app, update);
+                                surface.window.request_redraw();
+                                break;
+                            }
                         }
                         return Ok(());
                     }

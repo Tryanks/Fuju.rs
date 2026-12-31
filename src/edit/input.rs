@@ -116,6 +116,13 @@ impl TextInputState {
 /// An omitted replacement range means the marked range or the selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextEdit {
+    /// One completed native editing batch. All offsets refer to `text`,
+    /// including a selection that extends outside the marked range.
+    Buffer {
+        text: String,
+        selection: TextSelection,
+        marked: Option<Range<usize>>,
+    },
     Select(TextSelection),
     SelectAll,
     SelectWord(usize),
@@ -136,6 +143,33 @@ pub enum TextEdit {
     Cancel,
     Undo,
     Redo,
+}
+
+impl TextEdit {
+    /// Convert native offsets atomically. Reject an edit that splits a
+    /// surrogate pair, leaves the text or supplies a reversed marked range.
+    pub fn buffer_from_utf16(
+        text: String,
+        anchor: usize,
+        cursor: usize,
+        marked: Option<Range<usize>>,
+    ) -> Option<Self> {
+        let selection = TextSelection::from_utf16(&text, anchor, cursor)?;
+        let marked = match marked {
+            Some(r) if r.start <= r.end => {
+                let from = utf16_to_byte(&text, r.start)?;
+                let to = utf16_to_byte(&text, r.end)?;
+                (from != to).then_some(from..to)
+            }
+            Some(_) => return None,
+            None => None,
+        };
+        Some(Self::Buffer {
+            text,
+            selection,
+            marked,
+        })
+    }
 }
 
 pub(super) struct Composition {
@@ -233,19 +267,44 @@ impl Editor {
             if !selection.valid(text) {
                 return false;
             }
-            self.revision = self.revision.wrapping_add(1);
-            self.follow = true;
-            self.composition = Some(Composition {
-                text: next,
-                selection: TextSelection::new(start + selection.anchor, start + selection.cursor),
-                range: start..end,
-            });
+            self.mark(
+                next,
+                TextSelection::new(start + selection.anchor, start + selection.cursor),
+                start..end,
+            );
             return true;
         }
         self.submit(next, TextSelection::caret(end))
     }
+    fn mark(&mut self, text: String, selection: TextSelection, range: Range<usize>) {
+        self.revision = self.revision.wrapping_add(1);
+        self.follow = true;
+        self.composition = Some(Composition {
+            text,
+            selection,
+            range,
+        });
+    }
     pub fn apply(&mut self, edit: &TextEdit) -> bool {
         match edit {
+            TextEdit::Buffer {
+                text,
+                selection,
+                marked,
+            } => {
+                let Some(range) = marked else {
+                    return self.submit(text.clone(), *selection);
+                };
+                if self.options.read_only
+                    || !selection.valid(text)
+                    || range.is_empty()
+                    || text.get(range.clone()).is_none()
+                {
+                    return false;
+                }
+                self.mark(text.clone(), *selection, range.clone());
+                true
+            }
             TextEdit::Replace { range, text } => self.replace_range(range.clone(), text, None),
             TextEdit::Mark {
                 range,

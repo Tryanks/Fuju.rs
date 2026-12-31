@@ -247,6 +247,18 @@ impl Host {
                             }
                         }
                         WindowRequest::Focus => s.window.focus_window(),
+                        WindowRequest::ShowKeyboard(id) => {
+                            if s.spec.app.focused() == Some(id)
+                                && s.spec.app.input_purpose().is_some()
+                            {
+                                #[cfg(target_os = "android")]
+                                if let Some(k) = &s.keyboard {
+                                    k.show()?;
+                                    continue;
+                                }
+                                s.window.set_ime_allowed(true);
+                            }
+                        }
                         WindowRequest::Redraw => s.window.request_redraw(),
                         WindowRequest::RequestClose if !s.spec.app.allow_close() => {}
                         WindowRequest::Close | WindowRequest::RequestClose => {

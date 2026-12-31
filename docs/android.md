@@ -40,6 +40,38 @@ gfxstream SwiftShader emulator it uses GLES because the Vulkan compiler
 can stall at the first draw pipeline. `Vulkan` and `Gl` select a single
 backend. The selection is kept through device and surface recreation.
 
+## Text input
+
+Add the [input connection](../android/core/src/main/java/rs/fuju/FujuInput.java)
+to the Android app. It has no AndroidX dependencies. With an app module
+next to a checkout named `fuju`, add the following Gradle Kotlin setting.
+
+```kotlin
+android {
+    sourceSets["main"].java.srcDir("../fuju/android/core/src/main/java")
+}
+```
+
+Keep the JNI entry points in optimized builds.
+
+```text
+-keep class rs.fuju.FujuInput { *; }
+```
+
+Fuju publishes the focused editor's selection, surrounding text, marked
+range and insertion point on Android's main thread. A custom element
+supplies `Element::text_input` and consumes `Event::Edit(TextEdit::Buffer { .. })`.
+The connection sends one edit per Android input batch. Positions in that
+event are UTF-8 byte offsets. A rejected edit, external change or focus
+switch retires the previous connection and its queued edits. Custom
+editors should answer synchronous queries with the new state after each
+edit. An element with only a caret uses the window's basic keyboard path.
+
+With the input connection installed, Android 11 and later publish
+`WindowInfo::keyboard` separately. Without the Java source the window
+still receives hardware keys, but has no surrounding text or composition
+support through an Android input connection.
+
 ## Optional web pages
 
 Enable the `webview` Cargo feature. Add the Java source directory in
