@@ -44,7 +44,12 @@ impl Node {
             return el.measure(limits, fonts);
         }
         if let Some(image) = self.image.as_ref() {
-            return Size::new(image.width as f32, image.height as f32);
+            let bounds = Rect::new(0., 0., image.width as f32, image.height as f32);
+            return self
+                .image_options
+                .source
+                .map_or(bounds, |s| s.intersection(bounds))
+                .size();
         }
         self.typeset(fonts, limits.max.width);
         self.text_layout.size
@@ -59,33 +64,38 @@ impl Node {
             color: self.inherited_color,
             size: self.local_size,
             commands: &mut self.cache,
+            transform: Affine::IDENTITY,
+            opacity: 1.,
+            clips: Default::default(),
         };
-        if let Some((p, blur, color)) = self.shadow {
-            c.draw(Paint::Shadow {
-                rect: rect.offset(p),
-                radius: self.radius,
-                blur,
-                color,
-            })
+        let corners = self.corners.fit(rect);
+        for &shadow in self.shadows.iter().filter(|s| !s.inset) {
+            c.draw(Paint::BoxShadow {
+                rect,
+                corners,
+                shadow,
+            });
         }
         let color = if self.pressed { self.active } else { None }
             .or(if self.hover { self.hot } else { None })
             .unwrap_or(self.bg);
-        if color.a > 0 || self.border > 0. {
-            c.draw(Paint::Quad {
-                rect,
-                color,
-                radius: self.radius,
-                border: self.border,
-                border_color: self.border_color,
-            })
+        if color.a > 0 || self.border != Edges::ZERO {
+            c.panel(rect, color, corners, self.border, self.border_color);
         }
         if let Some(image) = &self.image {
-            c.image(
+            c.draw_image(
                 image.clone(),
                 Rect::from(self.content_size).offset(self.padding),
-                self.radius,
-            )
+                corners,
+                self.image_options,
+            );
+        }
+        for &shadow in self.shadows.iter().filter(|s| s.inset) {
+            c.draw(Paint::BoxShadow {
+                rect,
+                corners,
+                shadow,
+            });
         }
         if self.text.is_some() && !native {
             let font = &self.inherited_font;
@@ -265,7 +275,14 @@ impl Tree {
         }
         self.order.clear();
         self.paint_order.clear();
-        self.place(self.root, fonts, Affine::IDENTITY, size.into(), 1., true);
+        self.place(
+            self.root,
+            fonts,
+            Affine::IDENTITY,
+            (size.into(), None),
+            1.,
+            true,
+        );
         for i in 0..self.overlays.len() {
             let id = self.overlays[i];
             let node = &self.nodes[id];
@@ -294,7 +311,14 @@ impl Tree {
             };
             let x = p.x - l.location.x;
             let y = p.y - l.location.y;
-            self.place(id, fonts, Affine::translate(x, y), size.into(), 1., true)
+            self.place(
+                id,
+                fonts,
+                Affine::translate(x, y),
+                (size.into(), None),
+                1.,
+                true,
+            )
         }
     }
     fn place(
@@ -302,18 +326,34 @@ impl Tree {
         id: NodeId,
         fonts: &dyn TextSystem,
         mut world: Affine,
-        mut clip: Rect,
+        (mut clip, placed_clip): (Rect, Option<ClipShape>),
         mut opacity: f32,
         mut enabled: bool,
     ) {
         let skipped = self.nodes[id]
             .parent
             .is_some_and(|parent| self.nodes[parent].skip_input);
+        let node = &self.nodes[id];
+        let inherited = if node.overlay.is_none() {
+            node.parent
+                .map(|k| self.nodes[k].clips.clone())
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
         let n = &mut self.nodes[id];
+        let inherited = if let Some(extra) = placed_clip {
+            let mut shapes = inherited.to_vec();
+            shapes.push(extra);
+            shapes.into()
+        } else {
+            inherited
+        };
         n.skip_input = skipped || n.pointer_events == PointerEvents::None;
         if n.hidden || n.style.display == taffy::Display::None {
             return;
         }
+        let mut precise_clip = None;
         if !n.fragment {
             let l = n.layout.result;
             n.layout.visible = true;
@@ -323,7 +363,15 @@ impl Tree {
             n.bounds = world.bounds(size.into());
             n.viewport = n.bounds.intersection(clip);
             if n.clip {
-                clip = n.viewport
+                clip = n.viewport;
+                let shape = ClipShape {
+                    bounds: size.into(),
+                    corners: n.corners.fit(size.into()),
+                    transform: world,
+                };
+                if !shape.simple() {
+                    precise_clip = Some(shape);
+                }
             }
             n.draw_clip = clip;
             let resized = n.local_size != size;
@@ -382,19 +430,33 @@ impl Tree {
             self.order.push(id);
             self.paint_order.push((id, false));
         }
+        if let Some(shape) = precise_clip {
+            if n.clips.split_last() != Some((&shape, inherited.as_ref())) {
+                let mut shapes = inherited.to_vec();
+                shapes.push(shape);
+                n.clips = shapes.into();
+            }
+        } else {
+            n.clips = inherited;
+        }
         let after = n.custom.is_some();
         if let Some(placed) = &n.layout.placed {
             for i in 0..placed.len() {
                 let (child, child_clip) = self.nodes[id].layout.placed.as_ref().unwrap()[i];
-                let child_clip =
-                    child_clip.map_or(clip, |local| clip.intersection(world.bounds(local)));
-                self.place(child, fonts, world, child_clip, opacity, enabled)
+                let constraint = child_clip.map(|bounds| ClipShape {
+                    bounds,
+                    corners: Corners::ZERO,
+                    transform: world,
+                });
+                let enclosure = constraint.map_or(clip, |c| clip.intersection(c.enclosure()));
+                let precise = constraint.filter(|shape| !shape.simple());
+                self.place(child, fonts, world, (enclosure, precise), opacity, enabled)
             }
         } else {
             for i in 0..n.children.len() {
                 let child = self.nodes[id].children[i];
                 if self.nodes[child].overlay.is_none() {
-                    self.place(child, fonts, world, clip, opacity, enabled)
+                    self.place(child, fonts, world, (clip, None), opacity, enabled)
                 }
             }
         }

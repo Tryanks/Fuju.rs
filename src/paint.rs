@@ -1,6 +1,8 @@
 //! Coordinates are logical pixels. Colors hold straight alpha in sRGB.
 use crate::{Field, NodeId};
 use std::sync::Arc;
+mod geometry;
+pub use geometry::*;
 #[derive(Debug, Default, Copy, Clone, PartialEq)]
 pub struct Point {
     pub x: f32,
@@ -305,6 +307,26 @@ pub struct Path {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Paint {
+    Panel {
+        rect: Rect,
+        color: Color,
+        corners: Corners,
+        borders: Edges,
+        border_color: Color,
+    },
+    BoxShadow {
+        rect: Rect,
+        corners: Corners,
+        shadow: BoxShadow,
+    },
+    ImageRegion {
+        rect: Rect,
+        source: Rect,
+        image: Image,
+        corners: Corners,
+        tint: Color,
+        nearest: bool,
+    },
     Quad {
         rect: Rect,
         color: Color,
@@ -342,6 +364,8 @@ pub struct Draw {
     pub origin: Point,
     pub transform: Affine,
     pub clip: Rect,
+    /// Additional transformed or rounded clips, from outermost to innermost.
+    pub clips: Arc<[ClipShape]>,
     pub opacity: f32,
     pub paint: Paint,
 }

@@ -8,7 +8,7 @@ For conditional structure, `show` mounts a branch while a boolean input is true.
 
 Use `row`, `column`, `grid` and `stack` for layout. A row arranges children horizontally. A stack overlays direct children in the first grid cell. Use `grow` to take free space, `fill` for the full parent size and `wrap` for wrapping text. A scrolling region needs a bounded height. Use `height` for a fixed viewport or `grow` inside a bounded column. Access the underlying Taffy style with `View::layout`. Layout rounding is disabled. Coordinates, offsets, font sizes and padding are logical pixels.
 
-Call `id()` on the built view to keep a node identifier. It identifies one mounted node in its app. Removing a branch invalidates its identifiers. The host exposes bounds, hit testing, scrolling, focus and semantic information through `App`. Only inspect geometry after a flush. Bounds are window-space axis-aligned rectangles enclosing transformed elements. A clip uses its rectangular window-space enclosure.
+Call `id()` on the built view to keep a node identifier. It identifies one mounted node in its app. Removing a branch invalidates its identifiers. The host exposes bounds, hit testing, scrolling, focus and semantic information through `App`. Only inspect geometry after a flush. Bounds are window-space axis-aligned rectangles enclosing transformed elements. A clipped view uses its transformed box and corner radii for drawing and hit testing. A radius alone leaves overflowing children visible.
 
 A handler can capture a copyable `Target` from a view and request operations without borrowing the tree. The host applies them after layout. Requests to a removed node expire.
 

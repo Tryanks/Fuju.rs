@@ -5,6 +5,40 @@ positions fractional. The clip rectangle in a `Draw` is in window coordinates.
 Its affine transform already includes the element's origin. Applying that
 origin again moves the drawing twice.
 
+Apply the rectangular clip and every shape in `Draw::clips` together. A
+shape has local bounds and corner radii and its own map to the window. In
+a native shader the inverse map brings each sample into the shape's space.
+The DOM target nests the matching clip and transform operations.
+
+## Drawing inside an element
+
+A canvas starts in the element's local coordinates. `with_transform`,
+`with_clip`, `with_rounded_clip` and `with_opacity` apply to the enclosed
+commands. Opacity multiplies each draw separately. Moving an ancestor
+reuses those commands and maps their clips to the new position.
+
+```rust
+use fuju::prelude::*;
+
+fn badge(c: &mut Canvas, icon: Image) {
+    let area = Rect::from(c.size);
+    c.with_rounded_clip(area, Corners::all(8.), |c| {
+        c.draw_image(icon, area, Corners::ZERO, ImageOptions {
+            fit: ImageFit::Cover,
+            align: Point::new(0.5, 0.),
+            ..Default::default()
+        });
+    });
+}
+```
+
+Use `View::image_options` on image nodes to crop the source in image pixels,
+fit the result to the content box, tint it or select nearest sampling.
+`ImageOptions::placement` returns the actual source and destination rectangles.
+`View::corners` takes radii clockwise from the top left. `View::borders` takes
+left, top, right and bottom widths. `View::shadows` draws outer shadows before
+the box and inset shadows above the background and image.
+
 ## Where a draw goes
 
 The UI walks its elements in paint order and calls a

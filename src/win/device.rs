@@ -641,6 +641,7 @@ mod tests {
                 origin: Point::ZERO,
                 transform: Default::default(),
                 clip: Rect::new(0., 0., 128., 64.),
+                clips: Default::default(),
                 opacity: 0.5,
                 paint: Paint::Text {
                     origin: Point::new(1.5, 16.25),

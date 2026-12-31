@@ -60,11 +60,19 @@ pub struct Canvas<'a> {
     pub fonts: &'a dyn TextSystem,
     pub font: &'a Font,
     pub color: Color,
-    pub(crate) commands: &'a mut Vec<Paint>,
+    pub(crate) commands: &'a mut Vec<LocalPaint>,
+    pub(crate) transform: Affine,
+    pub(crate) opacity: f32,
+    pub(crate) clips: Arc<[ClipShape]>,
 }
 impl Canvas<'_> {
     pub fn draw(&mut self, op: Paint) {
-        self.commands.push(op)
+        self.commands.push(LocalPaint {
+            paint: op,
+            transform: self.transform,
+            opacity: self.opacity,
+            clips: self.clips.clone(),
+        })
     }
     pub fn fill(&mut self, rect: Rect, color: Color, radius: f32) {
         self.draw(Paint::Quad {
@@ -200,6 +208,7 @@ pub(crate) struct Node {
     pub pointer_events: PointerEvents,
     pub cursor: Option<Cursor>,
     pub clip: bool,
+    pub clips: Arc<[ClipShape]>,
     pub scrollable: bool,
     pub user_scroll: bool,
     pub scroll: Point,
@@ -216,10 +225,10 @@ pub(crate) struct Node {
     pub hot: Option<Color>,
     pub active: Option<Color>,
     pub opacity: f32,
-    pub border: f32,
+    pub border: Edges,
     pub border_color: Color,
-    pub radius: f32,
-    pub shadow: Option<(Point, f32, Color)>,
+    pub corners: Corners,
+    pub shadows: Vec<BoxShadow>,
     pub text: Option<Arc<str>>,
     pub font: Option<Font>,
     pub inherited_font: Font,
@@ -234,8 +243,9 @@ pub(crate) struct Node {
     pub value: Option<State<String>>,
     pub placeholder: String,
     pub image: Option<Image>,
+    pub image_options: ImageOptions,
     pub custom: Option<Box<dyn Element>>,
-    pub cache: Vec<Paint>,
+    pub cache: Vec<LocalPaint>,
     pub foreground: usize,
     pub padding: Point,
     pub local_size: Size,
@@ -326,6 +336,7 @@ impl Tree {
             pointer_events: Default::default(),
             cursor: Default::default(),
             clip: false,
+            clips: Default::default(),
             scrollable: false,
             user_scroll: true,
             scroll: Point::ZERO,
@@ -342,10 +353,10 @@ impl Tree {
             hot: None,
             active: None,
             opacity: 1.,
-            border: 0.,
+            border: Edges::ZERO,
             border_color: Color::TRANSPARENT,
-            radius: 0.,
-            shadow: None,
+            corners: Corners::ZERO,
+            shadows: vec![],
             text: None,
             font: None,
             inherited_font: Font::default(),
@@ -360,6 +371,7 @@ impl Tree {
             value: None,
             placeholder: String::new(),
             image: None,
+            image_options: Default::default(),
             custom: None,
             cache: vec![],
             foreground: 0,
@@ -843,15 +855,35 @@ impl View<'_> {
     }
     pub fn border(self, w: f32, c: Color) -> Self {
         self.modify(|n| {
-            n.border = w;
+            n.border = Edges::all(w);
             n.border_color = c
         })
     }
     pub fn shadow(self, offset: Point, blur: f32, c: Color) -> Self {
-        self.modify(|n| n.shadow = Some((offset, blur, c)))
+        self.modify(|n| {
+            n.shadows.push(BoxShadow {
+                offset,
+                blur,
+                color: c,
+                ..Default::default()
+            })
+        })
+    }
+    pub fn corners(self, value: impl Input<Corners>) -> Self {
+        self.prop(value, false, |n, c| n.corners = c)
+    }
+    pub fn borders(self, widths: impl Input<Edges>, color: impl Input<Color>) -> Self {
+        self.prop(widths, false, |n, w| n.border = w)
+            .prop(color, false, |n, c| n.border_color = c)
+    }
+    pub fn shadows(self, value: impl Input<Vec<BoxShadow>>) -> Self {
+        self.prop(value, false, |n, s| n.shadows = s)
+    }
+    pub fn image_options(self, value: impl Input<ImageOptions>) -> Self {
+        self.prop(value, true, |n, o| n.image_options = o)
     }
     pub fn radius(self, r: impl Input<f32>) -> Self {
-        self.prop(r, false, |n, v| n.radius = v)
+        self.prop(r, false, |n, v| n.corners = Corners::all(v))
     }
     pub fn opacity(self, v: impl Input<f32>) -> Self {
         self.prop(v, false, |n, v| n.opacity = v.clamp(0., 1.))
@@ -982,6 +1014,8 @@ impl View<'_> {
         })
     }
 }
+mod canvas;
+pub(crate) use canvas::LocalPaint;
 mod list;
 mod list_control;
 pub(crate) use list::refresh_lists;

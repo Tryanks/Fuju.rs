@@ -280,6 +280,10 @@ impl<T> Atlas<T> {
                 continue;
             }
             match &draw.paint {
+                Paint::ImageRegion { image, .. } if image.is_valid() => {
+                    let tile = self.image(device, image)?;
+                    instances.image_region(draw, clip, tile.texture, tile.rect);
+                }
                 Paint::Image {
                     rect,
                     image,

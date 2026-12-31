@@ -35,6 +35,7 @@ fn upload_paths_draw_and_rebind_arrays_that_grow() {
         origin: Point::ZERO,
         transform: Affine::translate(0.5, 0.375),
         clip: r,
+        clips: Default::default(),
         opacity: 0.9,
         paint,
     };

@@ -81,7 +81,9 @@ impl Textures {
             let [a, b, c, d] = transform.transform;
             let scale = a.hypot(b).max(c.hypot(d)).clamp(0.001, 64.);
             let key = match &draw.paint {
-                Paint::Image { image, rect, .. } if !rect.is_empty() && image.is_valid() => {
+                Paint::Image { image, rect, .. } | Paint::ImageRegion { image, rect, .. }
+                    if !rect.is_empty() && image.is_valid() =>
+                {
                     Key::Image(image.pixels.as_ptr() as usize, image.width, image.height)
                 }
                 Paint::Text {
@@ -118,6 +120,9 @@ impl Textures {
                 (self.groups.len() - 1) as u32
             });
             match &draw.paint {
+                Paint::ImageRegion { .. } => {
+                    instances.image_region(draw, clip, texture, item.texels)
+                }
                 Paint::Image { rect, radius, .. } => instances.sprite(
                     clip,
                     *rect,
@@ -160,7 +165,9 @@ impl Textures {
             Paint::Text {
                 font, text, color, ..
             } => (self.fonts.raster(text, font, scale, *color), false, false),
-            Paint::Image { image, .. } => (Some((Rect::default(), image.clone())), false, true),
+            Paint::Image { image, .. } | Paint::ImageRegion { image, .. } => {
+                (Some((Rect::default(), image.clone())), false, true)
+            }
             Paint::Path { path, stroke, .. } => {
                 (crate::rasterize_path(path, *stroke, scale), true, true)
             }

@@ -206,6 +206,22 @@ impl Instances {
             clip.shape = [x, y, right - x, bottom - y];
             clip.transform = [a.a * s, a.b * s, a.c * s, a.d * s];
             clip.transform_offset = [a.tx * s, a.ty * s, 0., 0.];
+            for constraint in draw.clips.iter() {
+                let Some(inv) = constraint.transform.inverse() else {
+                    clip.bounds = [0.; 4];
+                    break;
+                };
+                // Each link maps device samples directly to a local shape.
+                // Only the last entry supplies the primitive transform.
+                let link = Clip {
+                    frame: [inv.a / s, inv.b / s, inv.c / s, inv.d / s],
+                    frame_offset: [inv.tx, inv.ty, 0., 0.],
+                    shape: bounds(constraint.bounds),
+                    corner_radii: constraint.corners.fit(constraint.bounds).values(),
+                    ..clip
+                };
+                clip.outer[0] = self.push_clip(link);
+            }
         } else {
             clip.bounds = [0.; 4];
             clip.shape = clip.bounds;
@@ -240,6 +256,64 @@ impl Instances {
 
     pub fn shape(&mut self, clip: u32, draw: &Draw) -> bool {
         match draw.paint {
+            Paint::Panel {
+                rect,
+                color,
+                corners,
+                borders,
+                border_color,
+            } => {
+                self.batch(Kind::Quad, 0, self.quads.len());
+                self.quads.push(Quad {
+                    clip,
+                    bounds: bounds(rect),
+                    background: rgba(color, draw.opacity),
+                    border_color: rgba(border_color, draw.opacity),
+                    corner_radii: corners.fit(rect).values(),
+                    border_widths: borders.values(),
+                    ..Quad::zeroed()
+                });
+            }
+            Paint::BoxShadow {
+                rect,
+                corners,
+                shadow,
+            } => {
+                let spread = if shadow.inset {
+                    -shadow.spread
+                } else {
+                    shadow.spread
+                };
+                let shape = Rect::new(
+                    rect.x + shadow.offset.x - spread,
+                    rect.y + shadow.offset.y - spread,
+                    (rect.width + 2. * spread).max(0.),
+                    (rect.height + 2. * spread).max(0.),
+                );
+                if !shadow.inset && shape.is_empty() {
+                    return true;
+                }
+                let corner_radii = corners.fit(rect).values();
+                let max_radius = shape.width.min(shape.height) * 0.5;
+                self.batch(Kind::Shadow, 0, self.shadows.len());
+                self.shadows.push(Shadow {
+                    clip,
+                    inset: u32::from(shadow.inset),
+                    bounds: bounds(rect),
+                    corner_radii,
+                    shape_bounds: bounds(shape),
+                    shape_radii: corner_radii.map(|r| {
+                        if r > 0. {
+                            (r + spread).max(0.).min(max_radius)
+                        } else {
+                            0.
+                        }
+                    }),
+                    color: rgba(shadow.color, draw.opacity),
+                    sigma: shadow.blur.max(0.) * 0.5,
+                    ..Shadow::zeroed()
+                });
+            }
             Paint::Quad {
                 rect,
                 color,
@@ -330,6 +404,44 @@ impl Instances {
             corner_radii: radii(rect, radius),
             tint: rgba(tint, opacity),
             alpha: u32::from(!premultiplied),
+            ..Sprite::zeroed()
+        });
+    }
+
+    pub fn image_region(&mut self, draw: &Draw, clip: u32, texture: u32, tile: Rect) {
+        let Paint::ImageRegion {
+            rect,
+            source,
+            ref image,
+            corners,
+            tint,
+            nearest,
+        } = draw.paint
+        else {
+            return;
+        };
+        let w = image.width as f32;
+        let h = image.height as f32;
+        let src = source.intersection(Rect::new(0., 0., w, h));
+        if src.is_empty() || rect.is_empty() {
+            return;
+        }
+        let sx = tile.width / w;
+        let sy = tile.height / h;
+        self.batch(Kind::Sprite, texture, self.sprites.len());
+        self.sprites.push(Sprite {
+            clip,
+            texture,
+            bounds: bounds(rect),
+            source: [
+                tile.x + src.x * sx,
+                tile.y + src.y * sy,
+                src.width * sx,
+                src.height * sy,
+            ],
+            corner_radii: corners.fit(rect).values(),
+            tint: rgba(tint, draw.opacity),
+            nearest: u32::from(nearest),
             ..Sprite::zeroed()
         });
     }

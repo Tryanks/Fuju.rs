@@ -244,6 +244,7 @@ impl App {
             !n.skip_input
                 && n.pointer_events == PointerEvents::Auto
                 && n.viewport.contains(p)
+                && n.clips.iter().all(|shape| shape.contains(p))
                 && n.world.inverse().is_some_and(|inv| {
                     let local = inv.point(p);
                     Rect::from(n.local_size).contains(local)

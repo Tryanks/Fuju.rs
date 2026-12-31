@@ -6,8 +6,8 @@ use super::{
     wire::{Bytes, WINDOW, family},
 };
 use crate::{
-    Affine, Color, Draw, Field, Font, Image, NodeId, Paint, PaintTarget, Path, Point, Rect, Size,
-    Verb,
+    Affine, ClipShape, Color, Draw, Field, Font, Image, NodeId, Paint, PaintTarget, Path, Point,
+    Rect, Size, Verb,
 };
 use std::{collections::HashMap, fmt::Write, ops::Range};
 
@@ -17,7 +17,15 @@ type Key = (NodeId, u32);
 #[derive(PartialEq)]
 enum Content {
     Item(Draw),
-    Field(i32, Rect, Rect, f32, Option<(String, Font, Color)>),
+    Field {
+        wire_id: i32,
+        bounds: Rect,
+        clip: Rect,
+        clips: std::sync::Arc<[ClipShape]>,
+        transform: Affine,
+        opacity: f32,
+        placeholder: Option<(String, Font, Color)>,
+    },
 }
 
 struct Slot {
@@ -70,8 +78,10 @@ impl PaintTarget for Dom {
     }
     fn draw(&mut self, d: &Draw) {
         let bitmap = match &d.paint {
-            Paint::Image { image, .. } if image.is_valid() => self.bitmap(image),
-            Paint::Image { .. } => return,
+            Paint::Image { image, .. } | Paint::ImageRegion { image, .. } if image.is_valid() => {
+                self.bitmap(image)
+            }
+            Paint::Image { .. } | Paint::ImageRegion { .. } => return,
             _ => 0,
         };
         self.record(d.node, Content::Item(d.clone()), bitmap);
@@ -84,7 +94,15 @@ impl PaintTarget for Dom {
             .then(|| (f.placeholder.clone(), f.font.clone(), f.color));
         self.record(
             id,
-            Content::Field(wire_id, f.bounds, f.clip, f.opacity, placeholder),
+            Content::Field {
+                wire_id,
+                bounds: f.local_bounds,
+                clip: f.clip,
+                clips: f.clips.clone(),
+                transform: f.transform,
+                opacity: f.opacity,
+                placeholder,
+            },
             0,
         );
     }
@@ -206,8 +224,19 @@ impl Dom {
         begin_node(&mut self.encoder.ops, slot.id, self.size);
         match &slot.content {
             Content::Item(item) => self.encoder.item(item, self.size, bitmap),
-            Content::Field(field, r, clip, opacity, placeholder) => {
+            Content::Field {
+                wire_id: field,
+                bounds: r,
+                clip,
+                clips,
+                transform: t,
+                opacity,
+                placeholder,
+            } => {
                 self.encoder.clip(*clip);
+                self.encoder.push_shapes(clips);
+                self.encoder.ops.byte(14);
+                self.encoder.ops.floats([t.a, t.b, t.c, t.d, t.tx, t.ty]);
                 if *opacity < 1. {
                     self.encoder.ops.byte(12);
                     self.encoder.ops.byte(0);
@@ -227,6 +256,8 @@ impl Dom {
                 if *opacity < 1. {
                     self.encoder.ops.byte(13);
                 }
+                self.encoder.ops.byte(15);
+                self.encoder.pop_shapes(clips);
                 self.encoder.ops.byte(11);
             }
         }
@@ -291,11 +322,37 @@ impl Encoder {
         self.ops.rect(r);
         self.ops.floats([0.; 4]);
     }
+    fn push_shapes(&mut self, clips: &[ClipShape]) {
+        for constraint in clips {
+            let t = constraint.transform;
+            let inv = t.inverse().unwrap_or_default();
+            self.ops.byte(14);
+            self.ops.floats([t.a, t.b, t.c, t.d, t.tx, t.ty]);
+            self.ops.byte(10);
+            self.ops.rect(constraint.bounds);
+            self.ops
+                .floats(constraint.corners.fit(constraint.bounds).values());
+            self.ops.byte(14);
+            self.ops
+                .floats([inv.a, inv.b, inv.c, inv.d, inv.tx, inv.ty]);
+        }
+    }
+    fn pop_shapes(&mut self, clips: &[ClipShape]) {
+        for _ in clips {
+            self.ops.byte(15);
+            self.ops.byte(11);
+            self.ops.byte(15);
+        }
+    }
     fn item(&mut self, d: &Draw, size: Size, bitmap: i32) {
+        if d.clips.iter().any(|c| c.transform.inverse().is_none()) {
+            return;
+        }
         let clip = d.clip != Rect::from(size);
         if clip {
             self.clip(d.clip)
         }
+        self.push_shapes(&d.clips);
         if d.opacity < 1. {
             self.ops.byte(12);
             self.ops.byte(0);
@@ -308,6 +365,53 @@ impl Encoder {
         }
         let o = &mut self.ops;
         match &d.paint {
+            Paint::Panel {
+                rect,
+                color,
+                corners,
+                borders,
+                border_color,
+            } => {
+                o.byte(7);
+                o.rect(*rect);
+                o.color(*color);
+                o.color(*border_color);
+                o.floats(borders.values());
+                o.floats(corners.fit(*rect).values());
+            }
+            Paint::BoxShadow {
+                rect,
+                corners,
+                shadow,
+            } => {
+                o.byte(8);
+                o.rect(*rect);
+                o.floats(corners.fit(*rect).values());
+                o.floats([shadow.offset.x, shadow.offset.y, shadow.blur, shadow.spread]);
+                o.color(shadow.color);
+                o.byte(shadow.inset as u8);
+            }
+            Paint::ImageRegion {
+                rect,
+                source,
+                image,
+                corners,
+                tint,
+                nearest,
+            } => {
+                o.byte(20);
+                o.int(bitmap);
+                o.rect(source.intersection(Rect::new(
+                    0.,
+                    0.,
+                    image.width as f32,
+                    image.height as f32,
+                )));
+                o.rect(*rect);
+                o.floats(corners.fit(*rect).values());
+                o.color(*tint);
+                o.byte(*nearest as u8);
+            }
             Paint::Quad {
                 rect,
                 color,
@@ -367,6 +471,7 @@ impl Encoder {
         if d.opacity < 1. {
             self.ops.byte(13)
         }
+        self.pop_shapes(&d.clips);
         if clip {
             self.ops.byte(11)
         }

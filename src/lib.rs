@@ -37,13 +37,14 @@ pub mod webview;
 pub mod win;
 pub mod prelude {
     pub use crate::{
-        Affine, Affinity, App, Button, Canvas, Color, Cursor, Cx, DragData, DragPhase, Easing,
-        EditingConvention, Element, Event, FieldOptions, Font, Geometry, Image, Input,
-        InputPurpose, Invalidate, Keyed, LayoutChildren, Limits, ListAlign, ListInfo, ListPosition,
-        Modifiers, Movement, NodeId, Paint, PaintTarget, Placement, Point, PointerEvents,
-        PointerKind, PopupAlign, PopupMode, PopupOptions, Read, Rect, Role, Rx, ScrollSource, Size,
-        State, Target, TextAlign, TextBoundaries, TextCommand, TextDirection, TextEdit,
-        TextGeometry, TextHit, TextInput, TextInputState, TextLayout, TextOptions, TextSelection,
-        TextSpan, TextStyle, TextSystem, Touch, Ui, View, bind,
+        Affine, Affinity, App, BoxShadow, Button, Canvas, ClipShape, Color, Corners, Cursor, Cx,
+        DragData, DragPhase, Easing, Edges, EditingConvention, Element, Event, FieldOptions, Font,
+        Geometry, Image, ImageFit, ImageOptions, Input, InputPurpose, Invalidate, Keyed,
+        LayoutChildren, Limits, ListAlign, ListInfo, ListPosition, Modifiers, Movement, NodeId,
+        Paint, PaintTarget, Placement, Point, PointerEvents, PointerKind, PopupAlign, PopupMode,
+        PopupOptions, Read, Rect, Role, Rx, ScrollSource, Size, State, Target, TextAlign,
+        TextBoundaries, TextCommand, TextDirection, TextEdit, TextGeometry, TextHit, TextInput,
+        TextInputState, TextLayout, TextOptions, TextSelection, TextSpan, TextStyle, TextSystem,
+        Touch, Ui, View, bind,
     };
 }

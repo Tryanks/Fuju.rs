@@ -264,6 +264,19 @@ fn requests(app: &App) -> Vec<Request> {
             && n.world.c == 0.
             && n.world.a > 0.
             && n.world.d > 0.
+            && n.clips.iter().all(|shape| {
+                let r = n.bounds;
+                let right = r.right().next_down();
+                let bottom = r.bottom().next_down();
+                [
+                    r.origin(),
+                    crate::Point::new(right, r.y),
+                    crate::Point::new(r.x, bottom),
+                    crate::Point::new(right, bottom),
+                ]
+                .into_iter()
+                .all(|p| shape.contains(p))
+            })
             && b == Bounds::new(n.viewport, app.scale())
             && tree.order[first..].contains(&id);
         result.push(Request {

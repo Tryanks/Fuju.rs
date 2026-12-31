@@ -105,6 +105,7 @@ fn same_order_updates_only_changed_content_and_releases_unused_bitmaps() {
         origin: Point::ZERO,
         transform: Affine::IDENTITY,
         clip: dom.size.into(),
+        clips: Default::default(),
         opacity: 1.,
         paint: Paint::Quad {
             rect,

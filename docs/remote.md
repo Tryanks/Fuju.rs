@@ -82,7 +82,7 @@ The [bundled client](../src/remote/client/) comes from
 [Tryanks/Fuju.Web at 06b1ccf](https://github.com/Tryanks/Fuju.Web/tree/06b1ccf7dcd7869c03a88116f372c5fd203af2e1).
 The Rust host implements the subset of protocol version 4 described here.
 It serves a single window surface per page. In-tree overlays use that same
-surface. Native fields are placed in axis-aligned window rectangles. The
+surface. Native fields receive the same transforms and clips as painted text. The
 host does not provide separate popup surfaces, browser file services, file
 drops, fullscreen requests, embedded WebViews or font downloads.
 

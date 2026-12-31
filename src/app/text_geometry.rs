@@ -8,6 +8,7 @@ pub struct TextGeometry {
     /// Maps paragraph coordinates to the window, including field scrolling.
     pub transform: Affine,
     pub clip: Rect,
+    pub clips: std::sync::Arc<[ClipShape]>,
 }
 
 impl PartialEq for TextGeometry {
@@ -15,9 +16,15 @@ impl PartialEq for TextGeometry {
         Rc::ptr_eq(&self.layout, &other.layout)
             && self.transform == other.transform
             && self.clip == other.clip
+            && self.clips == other.clips
     }
 }
 impl TextGeometry {
+    /// Tests both the rectangular viewport and any transformed clip shapes.
+    pub fn visible_at(&self, p: Point) -> bool {
+        self.clip.contains(p) && self.clips.iter().all(|c| c.contains(p))
+    }
+    /// Finds the nearest caret even during a drag outside the viewport.
     pub fn hit(&self, position: Point) -> Option<TextHit> {
         Some(
             self.layout
@@ -45,6 +52,7 @@ impl Node {
             layout: self.text_layout.clone(),
             transform: self.world * Affine::translate(offset.x, offset.y),
             clip: self.draw_clip,
+            clips: self.clips.clone(),
         })
     }
 }

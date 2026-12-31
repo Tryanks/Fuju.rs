@@ -229,6 +229,7 @@ impl App {
                     origin: Point::ZERO,
                     transform: Affine::IDENTITY,
                     clip: self.size.into(),
+                    clips: Default::default(),
                     opacity: 1.,
                     paint: Paint::Quad {
                         rect: self.size.into(),
@@ -260,15 +261,8 @@ impl App {
                 n.painted_as_field = native;
             }
             let (base, foreground) = n.cache.split_at(n.foreground);
-            for paint in if after { foreground } else { base } {
-                target.draw(&Draw {
-                    node: id,
-                    origin: n.world.point(Point::ZERO),
-                    transform: n.world,
-                    clip: n.draw_clip,
-                    opacity: n.effective_opacity,
-                    paint: paint.clone(),
-                })
+            for op in if after { foreground } else { base } {
+                op.emit(id, n, target);
             }
             if !after
                 && native
@@ -414,6 +408,9 @@ impl Node {
         Some(Field {
             disabled: !self.effective_enabled,
             clip: self.viewport,
+            clips: self.clips.clone(),
+            transform: self.world,
+            local_bounds: Rect::from(self.content_size).offset(self.padding),
             opacity: self.effective_opacity,
             text: e.text().to_owned(),
             selection: e.selection(),
