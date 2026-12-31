@@ -661,6 +661,17 @@ impl App {
             }
             Event::WindowFocus(value) => {
                 self.window_focused = *value;
+                let mut info = self.window_info();
+                if info.focused != *value {
+                    info.focused = *value;
+                    self.publish_info(info);
+                }
+                self.tree.borrow_mut().changed = true;
+                if let Some(id) = self.focus
+                    && let Some(n) = self.tree.borrow_mut().nodes.get_mut(id)
+                {
+                    n.redraw = true;
+                }
                 if !value {
                     self.dismiss(Dismiss::Blur);
                     self.finish_drag(None);
@@ -807,6 +818,7 @@ impl App {
             .run(self.rt.root(), |cx| queue.update(cx, std::mem::take));
         for req in requests {
             match req {
+                ui::Request::Window(request) => self.queue_window_request(request),
                 ui::Request::Focus(id)
                     if self.available(id)
                         && self.in_scope(id)

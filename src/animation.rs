@@ -64,14 +64,16 @@ impl Ui<'_> {
         let initial = self.peek(|rx| source.get(rx));
         let shown = self.state(initial);
         let mut active: Option<Timer> = None;
+        let window = self.window().info();
+        let reduced = self.memo(move |rx| window.get(rx).preferences.reduce_motion);
         self.effect(
-            move |rx| source.get(rx),
-            move |cx, end| {
+            move |rx| (source.get(rx), reduced.get(rx)),
+            move |cx, (end, reduce_motion)| {
                 if let Some(timer) = active.take() {
                     timer.cancel(cx);
                 }
                 let start = shown.get(cx);
-                if start == end || duration.is_zero() {
+                if reduce_motion || start == end || duration.is_zero() {
                     shown.set(cx, end);
                     return;
                 }

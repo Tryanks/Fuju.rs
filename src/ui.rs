@@ -270,6 +270,8 @@ pub(crate) struct Tree {
     empty_text: Rc<TextLayout>,
     pub editing_convention: EditingConvention,
     pub requests: State<Vec<Request>>,
+    pub window: WindowHandle,
+    pub host: crate::app::WindowHost,
     pub nodes: SlotMap<NodeId, Node>,
     pub root: NodeId,
     pub paint_order: Vec<(NodeId, bool)>,
@@ -280,11 +282,13 @@ pub(crate) struct Tree {
     pub order: Vec<NodeId>,
 }
 impl Tree {
-    pub fn new(scope: ScopeId, requests: State<Vec<Request>>) -> TreeRef {
+    pub fn new(scope: ScopeId, requests: State<Vec<Request>>, window: WindowHandle) -> TreeRef {
         let mut tree = Tree {
             empty_text: Rc::default(),
             editing_convention: Default::default(),
             requests,
+            window,
+            host: Default::default(),
             nodes: SlotMap::with_key(),
             root: NodeId::default(),
             paint_order: vec![],
@@ -1081,6 +1085,7 @@ pub struct Geometry {
 }
 
 pub(crate) enum Request {
+    Window(WindowRequest),
     Focus(NodeId),
     Edit(NodeId, TextEdit),
     Reveal(NodeId),

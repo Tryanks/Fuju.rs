@@ -3,6 +3,8 @@ use crate::{
     *,
 };
 use std::ops::Range;
+mod window;
+pub use window::*;
 mod accessibility;
 pub use accessibility::*;
 mod engine;
@@ -43,7 +45,8 @@ impl App {
     pub fn new(build: impl FnOnce(&mut Ui)) -> Self {
         let mut rt = Runtime::new();
         let scope = rt.root();
-        let tree = Tree::new(scope, rt.state(scope, Vec::new()));
+        let requests = rt.state(scope, Vec::new());
+        let tree = Tree::new(scope, requests, WindowHandle::new(&mut rt, requests));
         let parent = tree.borrow().root;
         build(&mut Ui {
             rt: &mut rt,
@@ -55,7 +58,7 @@ impl App {
             rt,
             tree,
             fonts: Box::new(TestFonts),
-            size: Size::new(800., 600.),
+            size: WindowInfo::default().size,
             scale: 1.,
             focus: None,
             focus_path: vec![],
@@ -95,25 +98,10 @@ impl App {
         self.rt.set_waker(f)
     }
     pub fn resize(&mut self, size: Size, scale: f32) {
-        if size.width < 0.
-            || size.height < 0.
-            || !size.width.is_finite()
-            || !size.height.is_finite()
-            || scale <= 0.
-            || !scale.is_finite()
-        {
-            return;
-        }
-        let mut t = self.tree.borrow_mut();
-        if size != self.size {
-            self.size = size;
-            t.layout_dirty = true;
-            t.changed = true
-        }
-        if scale != self.scale {
-            self.scale = scale;
-            t.changed = true
-        }
+        self.update_window(|info| {
+            info.size = size;
+            info.scale = scale;
+        });
     }
     pub fn size(&self) -> Size {
         self.size
@@ -135,7 +123,7 @@ impl App {
     }
     /// Next timer deadline, or zero when this window needs a frame now.
     pub fn next_wake(&self) -> Option<std::time::Duration> {
-        if self.tree.borrow().changed {
+        if self.tree.borrow().changed || self.has_window_requests() {
             Some(std::time::Duration::ZERO)
         } else {
             self.rt.next_wake()
