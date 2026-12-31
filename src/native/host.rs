@@ -28,10 +28,21 @@ pub struct WindowContext<'a> {
     pub clipboard: &'a mut Clipboard,
     #[cfg(feature = "webview")]
     pub webviews: &'a mut webview::WebViews,
+    fonts: &'a mut Fonts,
+    renderer: &'a mut Renderer,
     proxy: WindowProxy,
     pending: &'a mut VecDeque<WindowSpec>,
 }
 impl WindowContext<'_> {
+    /// Replace this window's application fonts, including the set used on resume.
+    /// An empty slice restores system fonts alone.
+    pub fn set_fonts(&mut self, faces: &[Typeface]) -> Result<(), String> {
+        let fonts = load_faces(faces)?;
+        self.app.set_text_system(fonts.clone());
+        self.renderer.set_fonts(fonts.clone());
+        *self.fonts = fonts;
+        Ok(())
+    }
     /// Enqueue another top-level window. This accepts UI-local captures.
     pub fn open(&mut self, window: WindowSpec) {
         self.pending.push_back(window);
@@ -152,6 +163,8 @@ impl Host {
         let surface = &mut self.windows[index];
         WindowContext {
             app: &mut surface.spec.app,
+            fonts: &mut surface.spec.fonts,
+            renderer: &mut surface.renderer,
             window: &surface.window,
             clipboard: &mut self.clipboard,
             events,

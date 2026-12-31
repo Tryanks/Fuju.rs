@@ -52,6 +52,36 @@ Bind a `State<String>` to `text_field`. The editor owns selection and marked tex
 
 Use `multiline` to wrap lines and insert line breaks with Enter. The built-in editor covers selection, clipboard text, grapheme movement and deletion, undo and redo. It stores a bounded history of text snapshots. Long documents with specialized editing or highlighting can use `TextLayout`, `Editor` and an application element. Hit testing uses grapheme carets.
 
+### Application fonts
+
+Supply TTF or OTF files to each native window that uses them. Each window
+keeps its own set of faces. They stay available if the OS recreates the
+surface. No system installation is needed.
+
+```rust
+use fuju::{native::WindowSpec, prelude::*};
+
+fn window(body: Typeface, alternate: Typeface) -> Result<WindowSpec, String> {
+    let label = body.at(16.)
+        .with_fallbacks([alternate.family()])
+        .with_features([FontFeature::TABULAR_NUMBERS]);
+    WindowSpec::new("Clock", |ui| {
+        ui.text("10:28").font(label);
+    }).with_fonts(&[body, alternate])
+}
+```
+
+Use `WindowContext::set_fonts` to replace the set on a running window.
+Layout and painting change together. An empty slice returns to the system
+inventory. If you run your own host, pass clones of the same inventory
+to `App::set_text_system` and the renderer's `set_fonts`.
+
+`Typeface::at` starts with the face's embedded family, weight and style.
+Set `weight` to request another weight. `FontFeature::new(*b"liga", 0)`
+disables standard ligatures. Available weights, styles and features
+depend on the font and platform. For the browser, [register the same
+faces on both sides](remote.md#application-fonts).
+
 ### Editing from a host or an application
 
 `View::editing` publishes the displayed text, directed selection and marked range. A mark is the temporary text under composition. Use `Target::edit` to send a `TextEdit` from an event handler or a menu. A host can use `App::text_input` to obtain the current snapshot, `text_position` and `text_rects` to answer platform queries and `apply_edit` to receive the result of an edit synchronously. Release borrows before calling a platform API that may call back into the application.

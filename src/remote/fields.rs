@@ -288,9 +288,9 @@ fn style(id: i32, f: &Field, out: &mut Vec<Bytes>) {
         _ => 0,
     });
     m.floats([f.font.size, f.line_height, 0.]);
-    m.string(family(&f.font));
+    m.string(&family(&f.font));
     m.string("");
-    m.string("");
+    m.string(&super::wire::features(&f.font));
     m.string("");
     out.push(m);
 }

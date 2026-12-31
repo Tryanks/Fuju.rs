@@ -241,3 +241,9 @@ A custom host can call `Session::accept_with_fonts` and provide pairs of
 faces and browser URLs. Serve each file with the same access policy as
 the page. The client waits for the face requests before the first frame.
 It warns in the console and uses fallback fonts if a request fails.
+
+The page receives the requested fallback families and OpenType features
+for text and editable fields. On a server with no installed or application
+fonts, the host estimates advances by grapheme. This keeps the page usable,
+but wrapping and caret positions can be inaccurate. Supply fonts for the
+languages in the page when deploying to a minimal container.

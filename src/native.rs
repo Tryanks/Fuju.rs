@@ -37,8 +37,7 @@ pub use host::{NativeEvent, WindowContext, WindowProxy};
 /// Initial configuration. An application owns its state across surface recreation.
 pub struct WindowSpec {
     pub app: App,
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    pub fonts: Fonts,
+    fonts: Fonts,
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub backend: crate::gpu::GpuBackend,
     pub title: String,
@@ -47,23 +46,32 @@ pub struct WindowSpec {
     #[cfg(all(target_os = "android", feature = "webview"))]
     paused_pages: Option<webview::WebViews>,
 }
+fn load_faces(faces: &[Typeface]) -> Result<Fonts, String> {
+    #[cfg(any(target_vendor = "apple", target_os = "windows"))]
+    {
+        Fonts::with_faces(faces)
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        Ok(Fonts::with_faces(faces))
+    }
+}
 impl WindowSpec {
+    /// Use the same application fonts for layout and painting, without installing
+    /// them for other windows or applications.
+    pub fn with_fonts(mut self, faces: &[Typeface]) -> Result<Self, String> {
+        self.fonts = load_faces(faces)?;
+        self.app.set_text_system(self.fonts.clone());
+        Ok(self)
+    }
     pub fn new(title: impl Into<String>, build: impl FnOnce(&mut Ui)) -> Self {
         let mut app = App::new(build);
         #[cfg(target_vendor = "apple")]
-        {
-            app.set_text_system(Fonts);
-            app.set_editing_convention(EditingConvention::Apple);
-        }
-        #[cfg(target_os = "windows")]
-        app.set_text_system(Fonts::default());
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        app.set_editing_convention(EditingConvention::Apple);
         let fonts = Fonts::default();
-        #[cfg(any(target_os = "linux", target_os = "android"))]
         app.set_text_system(fonts.clone());
         Self {
             app,
-            #[cfg(any(target_os = "linux", target_os = "android"))]
             fonts,
             #[cfg(any(target_os = "linux", target_os = "android"))]
             backend: Default::default(),
@@ -216,7 +224,9 @@ impl Surface {
             use raw_window_handle::HasWindowHandle;
             let handle = window.window_handle().map_err(|e| e.to_string())?.as_raw();
             // The renderer is dropped before the associated window on its UI thread.
-            unsafe { Renderer::new(handle) }?
+            let mut renderer = unsafe { Renderer::new(handle) }?;
+            renderer.set_fonts(spec.fonts.clone());
+            renderer
         };
         #[cfg(any(target_os = "linux", target_os = "android"))]
         let renderer = Renderer::with_backend(window.clone(), spec.fonts.clone(), spec.backend)?;
