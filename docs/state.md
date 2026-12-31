@@ -199,7 +199,53 @@ thread. Removing a scope drops its pending futures, which can interrupt
 them at any await point. Put work that must survive a row in a longer-lived
 owner, such as the application model.
 
-For a delayed action use `ui.after(delay, callback)` during construction or `cx.after` from a handler. Use `next_frame` to defer work until the next frame. For a per-frame simulation, `cx.on_frame(|cx, dt| …)` supplies elapsed time and repeats while the callback returns true. Each method returns a `Timer`. Call `timer.cancel(cx)` to stop it early. Timers follow the scope that scheduled them, including timers created by another callback. A delayed action requests a wake at its deadline. An animation requests a frame on every step.
+### Time and geometry
+
+Use `ui.after(delay, callback)` during construction or `cx.after` from a
+handler. A delayed action asks the host to wake once at its deadline. An
+animation can use `cx.on_frame(|cx, dt| …)`, which repeats while the callback
+returns true. Each returns a `Timer` that follows its scope. Use
+`timer.cancel(cx)` to stop it early.
+
+- `next_frame` runs on a tick, before layout.
+- `after_frame` queues work for the UI turn after a primary paint. This is
+  useful when a new branch first needs its arranged geometry. Capturing a
+  secondary scene leaves these waiters alone. Completion means that the host
+  produced the drawing commands. A display or network acknowledgement can
+  arrive later.
+
+Use the same clock from a local async task. Waiting starts when the future
+is polled. Every successful wait returns the elapsed time on the UI clock.
+
+```rust
+use fuju::prelude::*;
+use std::time::Duration;
+
+fn measure(ui: &mut Ui) {
+    let mut panel = ui.column(|_| {}).size(160., 48.);
+    let bounds = panel.geometry();
+    let summary = ui.state(String::new());
+    let measured = ui.inbox(move |cx, elapsed: Duration| {
+        let size = bounds.get(cx).bounds.size();
+        summary.set(cx, format!("{} × {} at {elapsed:?}", size.width, size.height));
+    });
+    let clock = ui.clock();
+    ui.task(async move {
+        if let Ok(at) = clock.after_frame().await {
+            let _ = measured.send(at);
+        }
+    });
+    ui.text(summary);
+}
+```
+
+A clock is weak and local. `clock.sleep(duration)` and `clock.next_frame()`
+share the timer scheduler. Dropping a wait removes its deadline. A task in a
+longer-lived scope awaiting a shorter-lived clock receives `Err(Gone)` if
+the clock's owner disappears. For a deterministic test call
+`app.advance(duration)`, then `app.scene()` and `app.flush()`. Manual time
+continues until `app.tick()` resumes wall time. A custom host using the
+runtime directly calls `Runtime::frame_finished` after its primary paint.
 
 Normal removal cancels tasks, closes inboxes and disposes child scopes.
 Registered `on_dispose` callbacks run after child cleanup, in reverse
