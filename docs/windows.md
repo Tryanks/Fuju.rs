@@ -114,3 +114,37 @@ with a target and present the result. Drain `take_window_requests` after
 updates. Run requests in order, calling `allow_close` for a request to
 close and honoring a confirmed close directly. Ignore host extensions
 you do not implement. Keep all OS callbacks outside tree borrows.
+## Clipboard and one-shot requests
+
+`window.copy(cx, text)` writes plain text. Pass a plain fallback, optional
+HTML and a completion callback to `write_clipboard` for a rich selection.
+For a cut, wait for success and check that the same selection and revision
+are still current before deleting anything.
+
+```rust
+use fuju::prelude::*;
+
+fn paste(ui: &mut Ui, draft: State<String>) {
+    let window = ui.window();
+    ui.text("Paste").on_activate(move |cx| {
+        window.read_clipboard(cx, ClipboardFormat::Text, move |cx, data| {
+            if let Some(text) = data {
+                draft.update(cx, |s| s.push_str(&text));
+            }
+        });
+    });
+}
+```
+
+The callback is associated with the requesting scope. The host consumes
+a `Reply<T>` once with `reply.resolve(app, value)`. Disposing the scope
+discards late results. This mechanism is also available to custom hosts
+through `cx.reply`. It stays on the UI thread. Worker threads can use
+`ui.inbox` and `WindowProxy::post`.
+
+The native window context also provides a `Clipboard`. On desktops it
+supports file paths, PNG writes, encoded image reads and decoded RGBA.
+Apple and Windows use the same system decoders as ordinary images. Linux
+adds the primary selection and returns an encoded PNG for an image.
+iOS accepts PNG and can read encoded and decoded images. Android plain
+text reads never follow another application's content URI.

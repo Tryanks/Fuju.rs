@@ -77,6 +77,15 @@ pub enum WindowRequest {
     Fullscreen(bool),
     Focus,
     Redraw,
+    ReadClipboard {
+        format: ClipboardFormat,
+        reply: Reply<Option<String>>,
+    },
+    WriteClipboard {
+        text: String,
+        html: Option<String>,
+        reply: Option<Reply<bool>>,
+    },
     /// Ask each live guard. Kept distinct from an already confirmed close.
     RequestClose,
     Close,
@@ -109,6 +118,44 @@ impl WindowHandle {
     pub fn request(self, cx: &mut Cx, request: WindowRequest) {
         self.requests
             .update(cx, |q| q.push(ui::Request::Window(request)));
+    }
+    /// Write a plain-text selection. Use write_clipboard when a cut
+    /// depends on the system accepting the write.
+    pub fn copy(self, cx: &mut Cx, text: impl Into<String>) {
+        self.request(
+            cx,
+            WindowRequest::WriteClipboard {
+                text: text.into(),
+                html: None,
+                reply: None,
+            },
+        );
+    }
+    pub fn write_clipboard(
+        self,
+        cx: &mut Cx,
+        text: impl Into<String>,
+        html: Option<String>,
+        done: impl FnOnce(&mut Cx, bool) + 'static,
+    ) {
+        let reply = Some(cx.reply(done));
+        self.request(
+            cx,
+            WindowRequest::WriteClipboard {
+                text: text.into(),
+                html,
+                reply,
+            },
+        );
+    }
+    pub fn read_clipboard(
+        self,
+        cx: &mut Cx,
+        format: ClipboardFormat,
+        done: impl FnOnce(&mut Cx, Option<String>) + 'static,
+    ) {
+        let reply = cx.reply(done);
+        self.request(cx, WindowRequest::ReadClipboard { format, reply });
     }
     pub fn title(self, cx: &mut Cx, title: impl Into<String>) {
         self.request(cx, WindowRequest::Title(title.into()));
@@ -218,5 +265,45 @@ impl App {
     }
     pub fn has_window_requests(&self) -> bool {
         !self.tree.borrow().host.requests.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardFormat {
+    Text,
+    Html,
+}
+
+type Answer<T> = Box<dyn FnOnce(&mut Cx, T)>;
+
+/// One response from a window host. Resolving it after the requester's
+/// mount scope has gone drops the response without calling the handler.
+#[must_use = "a reply is consumed by resolve"]
+pub struct Reply<T> {
+    owner: ScopeId,
+    receive: Answer<T>,
+}
+impl<T> Reply<T> {
+    pub fn is_live(&self, app: &App) -> bool {
+        app.rt.is_alive(self.owner)
+    }
+    pub fn resolve(self, app: &mut App, value: T) -> bool {
+        app.flush();
+        if !self.is_live(app) {
+            return false;
+        }
+        app.rt.run(self.owner, |cx| (self.receive)(cx, value));
+        app.flush();
+        true
+    }
+}
+impl Cx<'_> {
+    /// Make a one-shot UI-thread callback for a host request.
+    /// For messages from worker threads use an inbox.
+    pub fn reply<T>(&self, receive: impl FnOnce(&mut Cx, T) + 'static) -> Reply<T> {
+        Reply {
+            owner: self.scope(),
+            receive: Box::new(receive),
+        }
     }
 }

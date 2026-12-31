@@ -63,3 +63,39 @@ fn headless_cut_remains_available_until_taken() {
     assert_eq!(output.as_deref(), Some("ab"));
     assert_eq!(editor.text(), "c");
 }
+
+#[test]
+fn a_reply_cannot_write_into_a_replacement_scope() {
+    use fuju::{ClipboardFormat, WindowRequest};
+    let mut showing = None;
+    let mut app = App::new(|ui| {
+        let open = ui.state(true);
+        showing = Some(open);
+        ui.show(open, |ui| {
+            let value = ui.state("initial".to_owned());
+            let w = ui.window();
+            ui.text(value).test_id("paste").on_activate(move |cx| {
+                w.read_clipboard(cx, ClipboardFormat::Text, move |cx, text| {
+                    value.set(cx, text.unwrap_or_default());
+                });
+            });
+        });
+    });
+    let open = showing.unwrap();
+    app.flush();
+    let request = |app: &mut App| {
+        app.activate(app.find("paste").unwrap());
+        let Some(WindowRequest::ReadClipboard { reply, .. }) = app.take_window_requests().pop()
+        else {
+            panic!()
+        };
+        reply
+    };
+    let old = request(&mut app);
+    app.update(|cx| open.set(cx, false));
+    app.update(|cx| open.set(cx, true));
+    let fresh = request(&mut app);
+    assert!(fresh.resolve(&mut app, Some("new".into())));
+    assert!(!old.resolve(&mut app, Some("late".into())));
+    assert!(app.semantics().iter().any(|n| n.name == "new"));
+}

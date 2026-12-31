@@ -4,6 +4,7 @@ pub fn build() {
     cc::Build::new()
         .files([
             "src/apple/platform.m",
+            "src/apple/clipboard.m",
             "src/apple/environment.m",
             "src/apple/metal.m",
         ])

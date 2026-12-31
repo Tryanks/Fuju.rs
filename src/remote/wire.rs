@@ -75,6 +75,7 @@ pub(super) enum Input {
     Sync(i32),
     Clipboard {
         id: i32,
+        status: u8,
         last: bool,
         units: Vec<u16>,
     },
@@ -207,7 +208,12 @@ impl Input {
                 } else {
                     vec![]
                 };
-                Self::Clipboard { id, last, units }
+                Self::Clipboard {
+                    id,
+                    status,
+                    last,
+                    units,
+                }
             }
             _ => Self::Other,
         })

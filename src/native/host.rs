@@ -228,6 +228,24 @@ impl Host {
                                 .set_fullscreen(want.then_some(Fullscreen::Borderless(None)));
                             s.update_window();
                         }
+                        WindowRequest::ReadClipboard { format, reply } => {
+                            if reply.is_live(&s.spec.app) {
+                                let value = match format {
+                                    ClipboardFormat::Text => self.clipboard.read(),
+                                    ClipboardFormat::Html => self.clipboard.read_html(),
+                                };
+                                reply.resolve(&mut s.spec.app, value);
+                            }
+                        }
+                        WindowRequest::WriteClipboard { text, html, reply } => {
+                            let copied = match html {
+                                Some(markup) => self.clipboard.write_html(markup, text),
+                                None => self.clipboard.write(text),
+                            };
+                            if let Some(done) = reply {
+                                done.resolve(&mut s.spec.app, copied);
+                            }
+                        }
                         WindowRequest::Focus => s.window.focus_window(),
                         WindowRequest::Redraw => s.window.request_redraw(),
                         WindowRequest::RequestClose if !s.spec.app.allow_close() => {}

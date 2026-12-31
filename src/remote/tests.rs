@@ -193,3 +193,44 @@ fn native_composition_is_private_until_commit_and_stale_edits_are_replayed_by_th
     assert_eq!(text.0[5..9], 2i32.to_le_bytes());
     assert_eq!(text.0[9..13], 3i32.to_le_bytes());
 }
+
+#[test]
+fn interleaved_clipboard_replies_keep_their_owner_and_split_utf16() {
+    let mut app = App::new(|_| {});
+    let mut board = clipboard::Clipboard::default();
+    let mut messages = Vec::new();
+    let output = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    for format in [crate::ClipboardFormat::Html, crate::ClipboardFormat::Text] {
+        let output = output.clone();
+        let reply =
+            app.update(|cx| cx.reply(move |_, text| output.borrow_mut().push((format, text))));
+        board.read(&mut app, format, Some(reply), &mut messages);
+    }
+    let id = |index: usize| i32::from_le_bytes(messages[index].0[1..5].try_into().unwrap());
+    let mut answer = |index: usize, status, last, data: &[u16]| {
+        let mut wire = vec![40, status, u8::from(last), 0];
+        wire.extend(id(index).to_le_bytes());
+        wire.extend(data.iter().flat_map(|n| n.to_le_bytes()));
+        let Input::Clipboard {
+            id,
+            status,
+            last,
+            units,
+        } = Input::parse(&wire).unwrap()
+        else {
+            panic!()
+        };
+        board.answer(&mut app, id, status, last, units).unwrap();
+    };
+    answer(1, 1, false, &[0xd83d]);
+    answer(0, 0, true, &[]);
+    answer(1, 1, true, &[0xde00]);
+    answer(0, 1, true, &[65]);
+    assert_eq!(
+        *output.borrow(),
+        vec![
+            (crate::ClipboardFormat::Html, None),
+            (crate::ClipboardFormat::Text, Some("😀".to_owned()))
+        ]
+    );
+}

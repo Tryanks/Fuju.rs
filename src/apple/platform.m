@@ -18,40 +18,6 @@ static NSString *string(FjSlice utf8) {
     return [[NSString alloc] initWithBytes:utf8.bytes length:utf8.len encoding:NSUTF8StringEncoding];
 }
 
-#if TARGET_OS_IOS
-bool fj_ios_copy(const uint8_t *bytes, size_t len) {
-    @autoreleasepool {
-        if (![NSThread isMainThread]) return false;
-        @try {
-            NSString *text = string((FjSlice){bytes, len});
-            UIPasteboard *board = UIPasteboard.generalPasteboard;
-            NSInteger previous = board.changeCount;
-            board.string = text;
-            return board.changeCount != previous && [board.string isEqualToString:text];
-        } @catch (__unused NSException *exception) {
-            return false;
-        }
-    }
-}
-
-uint8_t *fj_ios_paste(size_t *len) {
-    @autoreleasepool {
-        if (![NSThread isMainThread]) return NULL;
-        @try {
-            NSString *text = UIPasteboard.generalPasteboard.string;
-            NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
-            if (!data) return NULL;
-            *len = data.length;
-            uint8_t *copy = malloc(MAX(*len, 1));
-            if (copy && *len) memcpy(copy, data.bytes, *len);
-            return copy;
-        } @catch (__unused NSException *exception) {
-            return NULL;
-        }
-    }
-}
-#endif
-
 static CTFontRef createFont(FjSlice family, float size, uint16_t weight, bool italic) {
     // Weight knots are the native ultralight, thin, light, regular, medium,
     // semibold, bold, heavy and black values of the two Apple UI frameworks.

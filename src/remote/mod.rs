@@ -16,6 +16,7 @@
 //! is plain HTTP. This host serves a single surface per page.
 
 mod accessibility;
+mod clipboard;
 mod fields;
 mod frame;
 mod http;
@@ -156,8 +157,7 @@ struct Page {
     cursor: Cursor,
     delayed: Option<std::time::Instant>,
     caret: Option<(crate::Rect, u8)>,
-    reads: i32,
-    paste: Option<(Option<crate::NodeId>, Vec<u16>)>,
+    clipboard: clipboard::Clipboard,
 }
 
 impl Page {
@@ -205,8 +205,7 @@ impl Page {
             cursor: Cursor::Default,
             delayed: None,
             caret: None,
-            reads: 0,
-            paste: None,
+            clipboard: Default::default(),
         };
         page.request();
         page
@@ -290,21 +289,14 @@ impl Page {
             Input::Hello(..) => return Err(invalid()),
             Input::Other => {}
             Input::Language(language) => self.app.set_language(language),
-            Input::Clipboard { id, last, units } => {
-                if id == self.reads
-                    && let Some((target, text)) = &mut self.paste
-                {
-                    if text.len() + units.len() > 8 * 1024 * 1024 {
-                        return Err(invalid());
-                    }
-                    text.extend(units);
-                    if last {
-                        if *target == self.app.focused() && !text.is_empty() {
-                            self.app.event(Event::Paste(String::from_utf16_lossy(text)));
-                        }
-                        self.paste = None;
-                    }
-                }
+            Input::Clipboard {
+                id,
+                status,
+                last,
+                units,
+            } => {
+                self.clipboard
+                    .answer(&mut self.app, id, status, last, units)?;
             }
             Input::Refused => {
                 self.dom.reset = true;
@@ -337,10 +329,8 @@ impl Page {
             }
         }
         if let Some(text) = self.app.take_clipboard() {
-            let mut m = Bytes::message(40, 0);
-            m.byte(0);
-            m.text(&text);
-            self.dom.messages.push(m);
+            self.clipboard
+                .write(&mut self.app, text, None, None, &mut self.dom.messages);
         }
         let cursor = self.app.cursor();
         if self.cursor != cursor {
@@ -358,6 +348,14 @@ impl Page {
         use crate::WindowRequest;
         for request in self.app.take_window_requests() {
             match request {
+                WindowRequest::ReadClipboard { format, reply } => {
+                    self.clipboard
+                        .read(&mut self.app, format, Some(reply), &mut self.dom.messages)
+                }
+                WindowRequest::WriteClipboard { text, html, reply } => {
+                    self.clipboard
+                        .write(&mut self.app, text, html, reply, &mut self.dom.messages)
+                }
                 WindowRequest::Title(title) => {
                     self.title = title;
                     let mut msg = Bytes::message(7, WINDOW);
@@ -504,11 +502,20 @@ impl Page {
                         return Ok(true);
                     }
                 } else if paste && a[1] == 0. {
-                    self.reads += 1;
-                    self.paste = Some((self.app.focused(), vec![]));
-                    let mut m = Bytes::message(41, self.reads);
-                    m.byte(0);
-                    self.dom.messages.push(m);
+                    let handled = self.app.event(Event::Key {
+                        key,
+                        modifiers,
+                        down: true,
+                        repeat: a[5] != 0.,
+                    });
+                    if !handled {
+                        self.clipboard.read(
+                            &mut self.app,
+                            crate::ClipboardFormat::Text,
+                            None,
+                            &mut self.dom.messages,
+                        );
+                    }
                     return Ok(true);
                 }
                 if a[1] == 0. && command == Some(crate::TextCommand::Cut) {
