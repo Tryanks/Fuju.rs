@@ -40,6 +40,21 @@ pub struct Server {
     listener: Option<JoinHandle<()>>,
 }
 
+/// Static resources served by the built-in HTTP host. Only give the
+/// browser scripts and fonts the application intends to distribute.
+#[derive(Clone, Default)]
+pub struct PageAssets {
+    script: Option<Arc<str>>,
+}
+
+impl PageAssets {
+    /// Run this trusted script once before the client opens its socket.
+    pub fn script(mut self, javascript: impl Into<Arc<str>>) -> Self {
+        self.script = Some(javascript.into());
+        self
+    }
+}
+
 impl Server {
     /// Serve the application at an explicit IP address. Use `"127.0.0.1:0"`
     /// for a private loopback listener on a free port. Port zero is resolved
@@ -62,6 +77,16 @@ impl Server {
         title: impl Into<String>,
         build: impl Fn(&mut Ui, super::Browser) + Send + Sync + 'static,
     ) -> io::Result<Self> {
+        Self::with_assets(addr, title, PageAssets::default(), build)
+    }
+
+    /// Serve the UI with application resources under the same access token.
+    pub fn with_assets(
+        addr: impl ToSocketAddrs,
+        title: impl Into<String>,
+        assets: PageAssets,
+        build: impl Fn(&mut Ui, super::Browser) + Send + Sync + 'static,
+    ) -> io::Result<Self> {
         let socket = TcpListener::bind(addr)?;
         let address = socket.local_addr()?;
         if address.ip().is_unspecified() {
@@ -73,7 +98,12 @@ impl Server {
         let mut bytes = [0; 16];
         getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
         let token = u128::from_le_bytes(bytes);
-        let site = Arc::new(Site::new(address, title.into(), format!("{token:032x}")));
+        let site = Arc::new(Site::new(
+            address,
+            title.into(),
+            format!("{token:032x}"),
+            assets,
+        ));
         let url = format!("{}/?t={}", site.origin, site.token);
         let sessions = Arc::new(Mutex::new(Sessions::default()));
         let registry = Arc::clone(&sessions);
@@ -146,6 +176,7 @@ impl Drop for Server {
 }
 
 struct Site {
+    assets: PageAssets,
     title: String,
     host: String,
     origin: String,
@@ -154,7 +185,7 @@ struct Site {
 }
 
 impl Site {
-    fn new(address: SocketAddr, title: String, token: String) -> Self {
+    fn new(address: SocketAddr, title: String, token: String, assets: PageAssets) -> Self {
         let host = address.to_string();
         let host = if address.port() == 80 {
             host.trim_end_matches(":80").to_owned()
@@ -162,8 +193,14 @@ impl Site {
             host
         };
         let origin = format!("http://{host}");
-        let html = client::html(&title, &token).expect("generated hexadecimal token");
+        let html = if assets.script.is_some() {
+            client::html_with_script(&title, &token)
+        } else {
+            client::html(&title, &token)
+        }
+        .expect("generated hexadecimal token");
         Self {
+            assets,
             title,
             host,
             origin,
@@ -207,6 +244,9 @@ impl Site {
             "/" => ("text/html", self.html.as_str()),
             "/fuju_domweb.core.js" => ("text/javascript", client::CORE),
             "/fuju_remote.js" => ("text/javascript", client::REMOTE),
+            "/application.js" if self.assets.script.is_some() => {
+                ("text/javascript", self.assets.script.as_deref().unwrap())
+            }
             "/socket" => {
                 let response = create_response(&req).map_err(io::Error::other)?;
                 write_response(stream, &response).map_err(io::Error::other)?;

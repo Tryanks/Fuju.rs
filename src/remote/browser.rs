@@ -12,6 +12,7 @@ use std::{
     },
 };
 
+mod channel;
 mod files;
 mod response;
 mod transfer;
@@ -45,6 +46,8 @@ struct Queue {
     next: i32,
     units: usize,
     out: Vec<Bytes>,
+    channel: Option<crate::Addr<Vec<u8>>>,
+    posted: usize,
     pending: HashMap<i32, Pending>,
 }
 
@@ -74,13 +77,16 @@ impl Services {
     }
 
     pub fn drain(&self, messages: &mut Vec<Bytes>) {
-        messages.append(&mut self.queue.lock().unwrap().out);
+        let mut queue = self.queue.lock().unwrap();
+        messages.append(&mut queue.out);
+        queue.posted = 0;
     }
 
     pub fn close(&self) {
         let pending = {
             let mut q = self.queue.lock().unwrap();
             q.closed = true;
+            q.channel = None;
             q.out.clear();
             std::mem::take(&mut q.pending)
         };

@@ -326,3 +326,41 @@ fn a_paste_follows_its_focused_field_across_a_model_rewrite_only() {
     .unwrap();
     assert_eq!(page.app.field(id).unwrap().text, "new");
 }
+
+#[test]
+fn application_messages_are_scoped_to_an_authorized_page() {
+    let html = client::html_with_script("app", "unit").unwrap();
+    assert!(
+        html.find("application.js?t=unit").unwrap() < html.find("fuju_remote.js?t=unit").unwrap()
+    );
+    assert!(
+        !client::html("app", "unit")
+            .unwrap()
+            .contains("application.js")
+    );
+    let mut address = None;
+    let mut page = Session::accept_with(
+        &handshake(),
+        "Panel",
+        |ui, browser| {
+            let port = browser.clone();
+            browser
+                .set_receiver(ui.inbox(move |_, message: Vec<u8>| port.post(&message).unwrap()))
+                .unwrap();
+            address = Some(browser);
+        },
+        || {},
+    )
+    .unwrap();
+    let address = address.unwrap();
+    page.take_messages();
+    let data = [128, 41, 0, 19, 0, 128, 255];
+    page.receive(&data).unwrap();
+    assert!(page.take_messages().iter().any(|m| m == &data));
+    assert!(address.post(&vec![0; MAX_MESSAGE_BYTES]).is_err());
+    assert!(page.receive(&vec![128; MAX_MESSAGE_BYTES + 1]).is_err());
+    assert_eq!(
+        address.post(b"late").unwrap_err().kind(),
+        io::ErrorKind::NotConnected
+    );
+}

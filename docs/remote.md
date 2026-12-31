@@ -179,3 +179,51 @@ fn start() -> std::io::Result<Server> {
   call `finish` to commit. An interrupted write cannot be committed.
   `download(name)` uses the same API and buffers data in the browser
   until `finish`. Completion means the browser has offered the download.
+
+## Application scripts
+
+The built-in server can serve a trusted application script next to its
+client. Use `PageAssets::default().script(include_str!("application.js"))`
+and `Server::with_assets(addr, title, assets, build)`. A custom HTTP host
+can use `client::html_with_script` and serve `application.js` under the
+same authorization as its other resources. The script runs once before
+the connection starts. It can listen for browser events, interact with
+storage or request capabilities using the browser's normal APIs.
+
+```js
+document.addEventListener("fuju:connected", ({ detail: { send } }) => {
+  send(new TextEncoder().encode(navigator.language))
+})
+document.addEventListener("fuju:message", ({ detail }) => {
+  const message = new TextDecoder().decode(detail)
+  document.title = message
+})
+```
+
+Install a receiver in the root scope of the page. Use a narrower scope
+to stop delivery when a branch disappears. A subsequent call replaces
+the receiver.
+
+```rust
+use fuju::{Ui, remote::Browser};
+
+fn build(ui: &mut Ui, browser: Browser) {
+    let label = ui.state(String::new());
+    let page = browser.clone();
+    let listener = ui.inbox(move |cx, message: Vec<u8>| {
+        if let Ok(language) = String::from_utf8(message) {
+            label.set(cx, language);
+            let _ = page.post(b"Language received");
+        }
+    });
+    browser.set_receiver(listener).unwrap();
+    ui.text(label);
+}
+```
+
+This optional extension uses binary message tag 128 in the bundled client.
+Use `Uint8Array` on the page. Payloads are at most 131,071 bytes. JavaScript
+`send` returns false when the socket is closed, the message is too large,
+or the queue is full. Rust `post` returns an I/O error. Both sides limit
+queued application bytes. Process all incoming data as untrusted input.
+Applications own message formats, permissions and recovery after reconnecting.

@@ -28,7 +28,7 @@ mod http;
 mod session;
 mod wire;
 
-pub use http::Server;
+pub use http::{PageAssets, Server};
 use mio::{Events, Interest, Poll, Token, Waker};
 use std::{io, net::TcpStream, sync::Arc, time::Duration};
 use tungstenite::{
@@ -289,6 +289,10 @@ impl Session {
         match input {
             Input::Hello(..) => return Err(invalid()),
             Input::Other => {}
+            Input::Application(data) => {
+                self.services.deliver(data);
+                self.app.flush();
+            }
             Input::Features(bits) => self.services.set_features(bits),
             Input::Service(response) => {
                 self.services.answer(response)?;

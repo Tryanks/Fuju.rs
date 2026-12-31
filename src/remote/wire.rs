@@ -81,6 +81,7 @@ pub(super) enum Input {
     },
     Service(super::browser::Response),
     Features(u32),
+    Application(Vec<u8>),
     Refused,
     Other,
 }
@@ -221,6 +222,7 @@ impl Input {
             44 if buf.len() == 8 => {
                 Self::Features(u32::from_le_bytes(buf[4..].try_into().unwrap()))
             }
+            128 => Self::Application(r.0.to_owned()),
             _ => Self::Other,
         })
     }

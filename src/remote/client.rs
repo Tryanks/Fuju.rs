@@ -13,6 +13,15 @@ pub const REMOTE: &str = include_str!("client/fuju_remote.js");
 /// Pass an empty token for a host using its own authentication. The host
 /// must authorize requests itself and check the WebSocket origin.
 pub fn html(title: &str, token: &str) -> io::Result<String> {
+    page(title, token, false)
+}
+
+/// Additionally load the host's trusted application.js before connecting.
+pub fn html_with_script(title: &str, token: &str) -> io::Result<String> {
+    page(title, token, true)
+}
+
+fn page(title: &str, token: &str, script: bool) -> io::Result<String> {
     if !token
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
@@ -26,7 +35,13 @@ pub fn html(title: &str, token: &str) -> io::Result<String> {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
+    let application = if script {
+        r#"<script src="application.js?t=__FUJU_TOKEN__"></script>"#
+    } else {
+        ""
+    };
     Ok(INDEX
+        .replace("__FUJU_SCRIPT__", application)
         .replace("__FUJU_TOKEN__", token)
         .replace("__FUJU_APP_TITLE__", &escaped))
 }

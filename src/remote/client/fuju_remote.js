@@ -31,6 +31,20 @@
   let ended = false;
   let firstFrame = false;
 
+  // The Fuju.rs host lets an application attach its own script to this page.
+  // The port is scoped to this connection. Its payloads are opaque bytes.
+  const APPLICATION = 128;
+  function postApplication(bytes) {
+    if (!(bytes instanceof Uint8Array) || bytes.length >= 128 * 1024 ||
+        ended || !socket || socket.readyState !== WebSocket.OPEN ||
+        socket.bufferedAmount + bytes.length + 1 > 4 * 1024 * 1024) return false;
+    const message = new Uint8Array(bytes.length + 1);
+    message[0] = APPLICATION;
+    message.set(bytes, 1);
+    send(message.buffer);
+    return true;
+  }
+
   // ---- To the application ----
 
   function send(buffer) {
@@ -440,6 +454,9 @@
     if (kind >= FIELD_CREATE && kind <= 29) return readField(dv, buffer, kind);
     if (kind >= 40 && kind <= 59) return services(buffer, kind);
     switch (kind) {
+    case APPLICATION:
+      host.dispatchEvent(new CustomEvent('fuju:message', { bubbles: true, detail: new Uint8Array(buffer, 1) }));
+      return null;
     case WELCOME: {
       const count = dv.getUint16(3, true);
       const faces = [];
@@ -1097,6 +1114,9 @@
     window.addEventListener('languagechange', languageChanged);
     for (const query of appearanceQueries) query.addEventListener?.('change', appearanceChanged);
     sendFeatures();
+    host.dispatchEvent(new CustomEvent('fuju:connected', {
+      bubbles: true, detail: { send: postApplication },
+    }));
   };
   socket.onmessage = (e) => {
     if (!(e.data instanceof ArrayBuffer) || ended) return;
