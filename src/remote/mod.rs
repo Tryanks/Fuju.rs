@@ -83,8 +83,15 @@ fn serve_page(
                 if !p.dispatch(input, title)? {
                     return Ok(());
                 }
-            } else if let Input::Hello(size, scale) = input {
-                page = Some(Page::new(build, title, size, scale, waker.clone()));
+            } else if let Input::Hello(size, scale, features) = input {
+                page = Some(Page::new(
+                    build,
+                    title,
+                    size,
+                    scale,
+                    features,
+                    waker.clone(),
+                ));
             } else {
                 return Err(invalid());
             }
@@ -140,9 +147,13 @@ impl Page {
         title: &str,
         size: Size,
         scale: f32,
+        features: i32,
         waker: Arc<Waker>,
     ) -> Self {
         let mut app = App::new(build);
+        if features & 2 != 0 {
+            app.set_editing_convention(crate::EditingConvention::Apple);
+        }
         app.set_text_system(PortableFonts::default());
         app.set_waker(move || {
             let _ = waker.wake();
@@ -420,28 +431,12 @@ impl Page {
                 // Browser editing keys have already acted locally. Reapplying
                 // them in the Rust editor would delete or insert twice.
                 let primary = modifiers.ctrl || modifiers.meta;
-                let paste = (primary && key.eq_ignore_ascii_case("v"))
-                    || (modifiers.shift && key == "Insert");
+                let command = self.app.editing_convention().command(&key, modifiers);
+                let paste = command == Some(crate::TextCommand::Paste);
                 if let Some(id) = self.app.focused()
                     && self.dom.fields.id(id).is_some()
                 {
-                    let shortcut = primary
-                        && !matches!(
-                            key.to_ascii_lowercase().as_str(),
-                            "a" | "c"
-                                | "v"
-                                | "x"
-                                | "z"
-                                | "y"
-                                | "backspace"
-                                | "delete"
-                                | "arrowleft"
-                                | "arrowright"
-                                | "arrowup"
-                                | "arrowdown"
-                                | "home"
-                                | "end"
-                        );
+                    let shortcut = primary && command.is_none();
                     let submit = key == "Enter" && self.app.field(id).is_some_and(|f| !f.multiline);
                     if !(matches!(key.as_str(), "Tab" | "Escape")
                         || shortcut
@@ -458,9 +453,9 @@ impl Page {
                     self.dom.messages.push(m);
                     return Ok(true);
                 }
-                if primary && a[1] == 0. && key.eq_ignore_ascii_case("x") {
+                if a[1] == 0. && command == Some(crate::TextCommand::Cut) {
                     Event::Cut
-                } else if primary && a[1] == 0. && key.eq_ignore_ascii_case("c") {
+                } else if a[1] == 0. && command == Some(crate::TextCommand::Copy) {
                     Event::Copy
                 } else {
                     Event::Key {

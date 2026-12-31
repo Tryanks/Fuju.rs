@@ -93,15 +93,24 @@ fn composition_is_local_until_commit_and_backspace_deletes_a_grapheme() {
     });
     app.event(Event::Cut);
     assert_eq!(app.take_clipboard().as_deref(), Some("拼"));
-    app.event(Event::Key {
+    let undo = |ctrl, meta, shift| Event::Key {
         key: "z".into(),
         down: true,
         repeat: false,
         modifiers: Modifiers {
-            meta: true,
+            ctrl,
+            meta,
+            shift,
             ..Default::default()
         },
-    });
+    };
+    assert!(!app.event(undo(false, true, false)));
+    assert!(app.event(undo(true, false, false)));
+    assert_eq!(app.field(id).unwrap().text, "拼");
+    app.set_editing_convention(EditingConvention::Apple);
+    assert!(app.event(undo(false, true, true)));
+    assert_eq!(app.field(id).unwrap().text, "");
+    assert!(app.event(undo(false, true, false)));
     assert_eq!(app.field(id).unwrap().text, "拼");
     assert!(!app.edit(id, "拼".into(), 1..2));
     app.event(key("Tab"));

@@ -69,7 +69,7 @@ pub(super) struct Callback {
 }
 
 pub(super) enum Input {
-    Hello(Size, f32),
+    Hello(Size, f32, i32),
     Callback(Callback),
     Sync(i32),
     Clipboard {
@@ -139,13 +139,13 @@ impl Input {
                 if u16::from_le_bytes(r.bytes()?) != VERSION {
                     return Err(invalid());
                 }
-                r.int()?; // feature flags
+                let features = r.int()?;
                 let (w, h) = (r.number()?, r.number()?);
                 r.number()?;
                 r.number()?; // physical width and height
                 let (size, scale) = viewport(w, h, r.number()?)?;
                 // Optional locale follows.
-                return Ok(Self::Hello(size, scale));
+                return Ok(Self::Hello(size, scale, features));
             }
             2 => {
                 let slot = r.byte()?;
