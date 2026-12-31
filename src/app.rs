@@ -316,18 +316,15 @@ impl App {
             return false;
         }
         let n = &mut t.nodes[id];
-        let Some((editor, value)) = n.editor.as_mut().zip(n.value) else {
+        let Some(editor) = n.editor.as_mut() else {
             return false;
         };
         if !n.effective_enabled
-            || !editor.submit(
-                text.clone(),
-                TextSelection::new(selection.start, selection.end),
-            )
+            || !editor.submit(text, TextSelection::new(selection.start, selection.end))
         {
             return false;
         }
-        self.rt.run(n.scope, |cx| value.set(cx, text));
+        self.rt.run(n.scope, |cx| n.publish_edit(cx));
         t.change(id, true);
         drop(t);
         self.flush();

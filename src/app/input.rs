@@ -1,6 +1,19 @@
 use super::*;
 
 impl Node {
+    /// Subscribers can read the committed value and the displayed input
+    /// together. Make both writes before the first flush after this edit.
+    pub(super) fn publish_edit(&self, cx: &mut Cx) {
+        let Some(editor) = &self.editor else { return };
+        if let Some(value) = self.value
+            && self.text.as_deref() != Some(editor.text())
+        {
+            value.set(cx, editor.text().to_owned());
+        }
+        if let Some(state) = self.editing {
+            state.set(cx, self.layout.visible.then(|| editor.input_state()));
+        }
+    }
     pub(super) fn input_state(&self) -> Option<TextInputState> {
         if let Some(e) = &self.editor {
             Some(e.input_state())

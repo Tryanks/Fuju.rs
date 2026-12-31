@@ -259,3 +259,27 @@ fn a_native_batch_has_one_commit_even_when_a_selection_straddles_the_preedit() {
     assert!(app.apply_edit(id, TextEdit::Undo));
     assert_eq!(app.text_input(id).unwrap(), original);
 }
+
+#[test]
+fn a_committed_input_and_its_selection_reach_observers_together() {
+    let mut app = App::new(|ui| {
+        let value = ui.state("a".to_owned());
+        let input = ui.text_field(value).test_id("f").editing();
+        ui.effect(
+            move |rx| (value.cloned(rx), input.cloned(rx)),
+            |_, (value, state)| {
+                if let Some(state) = state
+                    && state.marked.is_none()
+                {
+                    assert_eq!(value, state.text.as_ref());
+                }
+            },
+        );
+    });
+    let id = app.find("f").unwrap();
+    app.focus(Some(id));
+    app.event(Event::Text("b".to_owned()));
+    app.apply_edit(id, TextEdit::SelectAll);
+    app.event_with_clipboard(Event::Cut, |_| true);
+    assert!(app.edit(id, "changed".to_owned(), 3..5));
+}

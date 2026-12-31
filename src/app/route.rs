@@ -343,16 +343,9 @@ impl App {
                         return true;
                     }
                     if consumed || before != editor.revision {
-                        if let Some(value) = n.value
-                            && n.text.as_deref() != Some(editor.text())
-                        {
-                            value.set(cx, editor.text().to_owned());
-                        }
-                        if before != editor.revision {
-                            inv.layout()
-                        } else {
-                            inv.paint()
-                        }
+                        let changed = before != editor.revision;
+                        n.publish_edit(cx);
+                        if changed { inv.layout() } else { inv.paint() }
                     }
                     if consumed {
                         return true;
@@ -587,10 +580,7 @@ impl App {
                 let n = &mut t.nodes[id];
                 let editor = n.editor.as_mut().unwrap();
                 editor.replace("");
-                if let Some(value) = n.value {
-                    self.rt
-                        .run(n.scope, |cx| value.set(cx, editor.text().to_owned()));
-                }
+                self.rt.run(n.scope, |cx| n.publish_edit(cx));
                 t.change(id, true);
             }
         }
