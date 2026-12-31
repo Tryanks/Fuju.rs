@@ -51,10 +51,9 @@ or per-user authorization.
 
 - Rust performs layout in logical pixels, including line breaking, hit
   testing and scrolling. `PortableFonts` uses the server's installed fonts.
-  Install fonts with the required language coverage on the server. The page
-  uses its own fonts to draw text spans with server-supplied widths. Fonts
-  are not transferred. Fallback, glyph shapes and wrapping inside native
-  fields can differ between machines.
+  Supply extra fonts through `PageAssets` to load them on both ends. The
+  browser draws text spans with server-supplied widths. Fallback, glyph
+  shapes and wrapping inside native fields can differ between machines.
 - A [paint target](../src/remote/frame.rs) sends rectangles, borders, shadows,
   text, images, paths, clipping, opacity and affine transforms in paint order.
   Paths become SVG. Images arrive as premultiplied RGBA bitmaps. Applications
@@ -87,7 +86,7 @@ page can request fullscreen on the browser host. The browser decides
 whether to accept. Language, insets and color, contrast and motion preferences
 update the window's signals. The bundled client reports preference changes
 through the appearance callback. The host does not provide separate popup
-surfaces, embedded WebViews or font downloads.
+surfaces or embedded WebViews.
 
 The transport test uses a loopback socket. Run the remote tests with
 `cargo test --no-default-features --features remote-web --lib remote::`.
@@ -227,3 +226,18 @@ Use `Uint8Array` on the page. Payloads are at most 131,071 bytes. JavaScript
 or the queue is full. Rust `post` returns an I/O error. Both sides limit
 queued application bytes. Process all incoming data as untrusted input.
 Applications own message formats, permissions and recovery after reconnecting.
+
+## Application fonts
+
+Parse a TTF or OTF file with `Typeface::parse(bytes)?` and keep the face
+for styling, for example `ui.text("Status").font(face.at(15.))`.
+Add the face with `PageAssets::default().font(face.clone())`. Call
+`font` again for additional styles, then pass those assets to
+`Server::with_assets`. The built-in host loads the bytes into the server
+font database and serves the same files under the page's access token.
+Only add fonts you have permission to distribute.
+
+A custom host can call `Session::accept_with_fonts` and provide pairs of
+faces and browser URLs. Serve each file with the same access policy as
+the page. The client waits for the face requests before the first frame.
+It warns in the console and uses fallback fonts if a request fails.

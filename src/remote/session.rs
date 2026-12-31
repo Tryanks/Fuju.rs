@@ -22,6 +22,28 @@ impl Session {
         build: impl FnOnce(&mut Ui, Browser),
         wake: impl Fn() + Send + Sync + 'static,
     ) -> io::Result<Self> {
+        Self::accept_with_fonts(hello, title, &[], build, wake)
+    }
+
+    /// Begin a session with matching font data on both ends. The application
+    /// serves each trusted URL relative to the page. The browser waits for
+    /// these faces before applying the first frame.
+    pub fn accept_with_fonts(
+        hello: &[u8],
+        title: &str,
+        fonts: &[(crate::Typeface, String)],
+        build: impl FnOnce(&mut Ui, Browser),
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        if fonts.len() > u16::MAX as usize
+            || fonts.iter().any(|(f, url)| {
+                url.is_empty()
+                    || url.encode_utf16().count() > u16::MAX.into()
+                    || f.family().encode_utf16().count() > u16::MAX.into()
+            })
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let Input::Hello(size, scale, features, language) = parse(hello)? else {
             return Err(invalid());
         };
@@ -30,7 +52,13 @@ impl Session {
             let services = browser::Services::new(wake.clone());
             let mut app = App::new(|ui| build(ui, services.address()));
             app.set_waker(move || wake());
-            Self::new(app, title, size, scale, features, language, services)
+            Self::new(
+                app,
+                title,
+                (size, scale, features, language),
+                services,
+                fonts,
+            )
         }))
         .map_err(|_| io::Error::other("page construction panicked"))
     }

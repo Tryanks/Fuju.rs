@@ -36,6 +36,8 @@ pub mod webview;
 #[cfg(all(feature = "native", target_os = "windows"))]
 pub mod win;
 pub mod prelude {
+    #[cfg(any(feature = "native", feature = "remote-web"))]
+    pub use crate::Typeface;
     pub use crate::{
         AccessAction, Accessibility, Affine, Affinity, App, BoxShadow, Brush, Button, Canvas,
         ClipShape, ClipboardFormat, CloseDecision, Color, ColorScheme, Corners, Cursor, Cx,

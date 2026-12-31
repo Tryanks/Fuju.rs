@@ -9,6 +9,7 @@ repository = "https://github.com/Tryanks/Fuju.rs"
 [features]
 default = ["native"]
 native = [
+    "dep:ttf-parser",
     "dep:raw-window-handle",
     "dep:bytemuck",
     "dep:cc",
@@ -30,7 +31,7 @@ native = [
     "dep:accesskit_winit",
 ]
 webview = ["native", "dep:wry", "dep:gtk", "dep:gdkx11", "dep:serde_json", "dep:webkit2gtk", "dep:cairo-rs", "dep:webview2-com", "dep:http"]
-remote-web = ["dep:futures-channel", "dep:tungstenite", "dep:mio", "dep:getrandom", "dep:serde_json", "dep:cosmic-text"]
+remote-web = ["dep:ttf-parser", "dep:futures-channel", "dep:tungstenite", "dep:mio", "dep:getrandom", "dep:serde_json", "dep:cosmic-text"]
 svg = ["dep:resvg"]
 
 [dependencies]
@@ -41,6 +42,7 @@ unicode-segmentation = "1.13"
 unicode-linebreak = "0.1"
 unicode-bidi = "0.3.18"
 tiny-skia = "0.12"
+ttf-parser = { version = "0.25", optional = true, default-features = false, features = ["std", "variable-fonts"] }
 resvg = { version = "0.50", optional = true, default-features = false }
 tungstenite = { version = "0.30", optional = true }
 getrandom = { version = "0.4", optional = true }

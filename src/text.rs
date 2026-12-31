@@ -33,6 +33,11 @@ impl TextSystem for TestFonts {
     }
 }
 
+#[cfg(any(feature = "native", feature = "remote-web"))]
+mod typeface;
+#[cfg(any(feature = "native", feature = "remote-web"))]
+pub use typeface::Typeface;
+
 mod paragraph;
 pub use paragraph::*;
 #[cfg(any(

@@ -1339,6 +1339,7 @@ dependencies = [
  "slotmap",
  "taffy",
  "tiny-skia 0.12.0",
+ "ttf-parser",
  "tungstenite",
  "unicode-bidi",
  "unicode-linebreak",

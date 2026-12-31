@@ -45,9 +45,16 @@ pub struct Server {
 #[derive(Clone, Default)]
 pub struct PageAssets {
     script: Option<Arc<str>>,
+    fonts: Vec<crate::Typeface>,
 }
 
 impl PageAssets {
+    /// Serve a font and install it in each page's text system.
+    pub fn font(mut self, face: crate::Typeface) -> Self {
+        self.fonts.push(face);
+        self
+    }
+
     /// Run this trusted script once before the client opens its socket.
     pub fn script(mut self, javascript: impl Into<Arc<str>>) -> Self {
         self.script = Some(javascript.into());
@@ -134,7 +141,13 @@ impl Server {
                         .spawn(move || {
                             let _registration = registration;
                             if let Ok(Some(tail)) = site.serve(&stream) {
-                                let _ = super::serve_page(stream, tail, &site.title, &*build);
+                                let _ = super::serve_page(
+                                    stream,
+                                    tail,
+                                    &site.title,
+                                    &site.fonts,
+                                    &*build,
+                                );
                             }
                         });
                 }
@@ -176,7 +189,8 @@ impl Drop for Server {
 }
 
 struct Site {
-    assets: PageAssets,
+    script: Option<Arc<str>>,
+    fonts: Vec<(crate::Typeface, String)>,
     title: String,
     host: String,
     origin: String,
@@ -199,8 +213,15 @@ impl Site {
             client::html(&title, &token)
         }
         .expect("generated hexadecimal token");
+        let fonts = assets
+            .fonts
+            .into_iter()
+            .enumerate()
+            .map(|(i, f)| (f, format!("font/{i}?t={token}")))
+            .collect();
         Self {
-            assets,
+            script: assets.script,
+            fonts,
             title,
             host,
             origin,
@@ -240,12 +261,28 @@ impl Site {
             )?;
             return Ok(None);
         }
+        let font = path
+            .strip_prefix("/font/")
+            .and_then(|index| index.parse::<usize>().ok())
+            .and_then(|index| self.fonts.get(index));
         let (ty, data) = match path {
-            "/" => ("text/html", self.html.as_str()),
-            "/fuju_domweb.core.js" => ("text/javascript", client::CORE),
-            "/fuju_remote.js" => ("text/javascript", client::REMOTE),
-            "/application.js" if self.assets.script.is_some() => {
-                ("text/javascript", self.assets.script.as_deref().unwrap())
+            "/" => ("text/html; charset=utf-8", self.html.as_bytes()),
+            "/fuju_domweb.core.js" => ("text/javascript; charset=utf-8", client::CORE.as_bytes()),
+            "/fuju_remote.js" => ("text/javascript; charset=utf-8", client::REMOTE.as_bytes()),
+            "/application.js" if self.script.is_some() => (
+                "text/javascript; charset=utf-8",
+                self.script.as_deref().unwrap().as_bytes(),
+            ),
+            _ if font.is_some() => {
+                let bytes = font.unwrap().0.bytes();
+                (
+                    if bytes.starts_with(b"OTTO") {
+                        "font/otf"
+                    } else {
+                        "font/ttf"
+                    },
+                    bytes,
+                )
             }
             "/socket" => {
                 let response = create_response(&req).map_err(io::Error::other)?;
@@ -261,10 +298,10 @@ impl Site {
         };
         write!(
             stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: {ty}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: {ty}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
             data.len()
         )?;
-        stream.write_all(data.as_bytes())?;
+        stream.write_all(data)?;
         Ok(None)
     }
 }

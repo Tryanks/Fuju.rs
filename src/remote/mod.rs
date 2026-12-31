@@ -50,6 +50,7 @@ fn serve_page(
     stream: TcpStream,
     tail: Vec<u8>,
     title: &str,
+    fonts: &[(crate::Typeface, String)],
     build: &impl Fn(&mut Ui, Browser),
 ) -> io::Result<()> {
     stream.set_nonblocking(true)?;
@@ -90,9 +91,15 @@ fn serve_page(
                 p.receive(&input)?;
             } else {
                 let waker = waker.clone();
-                page = Some(Session::accept_with(&input, title, build, move || {
-                    let _ = waker.wake();
-                })?);
+                page = Some(Session::accept_with_fonts(
+                    &input,
+                    title,
+                    fonts,
+                    build,
+                    move || {
+                        let _ = waker.wake();
+                    },
+                )?);
             }
             if let Some(page) = &mut page {
                 page.send(&mut socket)?;
@@ -168,16 +175,17 @@ impl Session {
     fn new(
         mut app: App,
         title: &str,
-        size: Size,
-        scale: f32,
-        features: i32,
-        language: String,
+        client: (Size, f32, i32, String),
         services: Arc<browser::Services>,
+        fonts: &[(crate::Typeface, String)],
     ) -> Self {
+        let (size, scale, features, language) = client;
         if features & 2 != 0 {
             app.set_editing_convention(crate::EditingConvention::Apple);
         }
-        app.set_text_system(PortableFonts::default());
+        app.set_text_system(PortableFonts::with_faces(
+            fonts.iter().map(|(face, _)| face),
+        ));
         app.set_language(language);
         app.update_window(|info| {
             info.preferences = preferences(features);
@@ -188,7 +196,17 @@ impl Session {
         dom.size = size;
         let mut hello = Bytes(vec![1]);
         hello.short(VERSION);
-        hello.short(0);
+        hello.short(fonts.len() as u16);
+        for (face, url) in fonts {
+            let weights = face.variable_weights();
+            let (lo, hi) = weights.unwrap_or_default();
+            hello.string(face.family());
+            hello.string(url);
+            hello.byte(weights.is_some().into());
+            hello.floats([lo, hi]);
+            hello.short(face.weight());
+            hello.byte(face.italic().into());
+        }
         dom.messages.push(hello);
         let mut window = Bytes::message(2, WINDOW);
         window.byte(1);

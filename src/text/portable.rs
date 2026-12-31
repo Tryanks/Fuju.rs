@@ -11,7 +11,14 @@ pub struct PortableFonts {
 }
 impl Default for PortableFonts {
     fn default() -> Self {
-        let system = FontSystem::new();
+        Self::with_faces(std::iter::empty())
+    }
+}
+impl PortableFonts {
+    /// Register application faces before building shaping and fallback caches.
+    /// Font data is shared when several UI instances use the same face.
+    pub fn with_faces<'a>(faces: impl IntoIterator<Item = &'a Typeface>) -> Self {
+        let system = FontSystem::new_with_fonts(faces.into_iter().map(Typeface::source));
         #[cfg(target_os = "android")]
         let system = {
             // fontdb's Unix discovery excludes Android. Load the platform
