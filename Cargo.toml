@@ -30,7 +30,7 @@ native = [
     "dep:accesskit_winit",
 ]
 webview = ["native", "dep:wry", "dep:gtk", "dep:gdkx11", "dep:serde_json", "dep:webkit2gtk", "dep:cairo-rs", "dep:webview2-com", "dep:http"]
-remote-web = ["dep:tungstenite", "dep:mio", "dep:getrandom", "dep:serde_json", "dep:cosmic-text"]
+remote-web = ["dep:futures-channel", "dep:tungstenite", "dep:mio", "dep:getrandom", "dep:serde_json", "dep:cosmic-text"]
 svg = ["dep:resvg"]
 
 [dependencies]
@@ -45,6 +45,7 @@ resvg = { version = "0.50", optional = true, default-features = false }
 tungstenite = { version = "0.30", optional = true }
 getrandom = { version = "0.4", optional = true }
 mio = { version = "1.2", features = ["os-poll", "net"], optional = true }
+futures-channel = { version = "0.3", optional = true }
 serde_json = { version = "1", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 bytemuck = { version = "1.25", features = ["derive"], optional = true }

@@ -79,6 +79,8 @@ pub(super) enum Input {
         last: bool,
         units: Vec<u16>,
     },
+    Service(super::browser::Response),
+    Features(u32),
     Refused,
     Other,
 }
@@ -214,6 +216,10 @@ impl Input {
                     last,
                     units,
                 }
+            }
+            41..=43 => return super::browser::Response::parse(buf).map(Self::Service),
+            44 if buf.len() == 8 => {
+                Self::Features(u32::from_le_bytes(buf[4..].try_into().unwrap()))
             }
             _ => Self::Other,
         })

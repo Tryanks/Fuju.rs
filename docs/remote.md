@@ -87,7 +87,7 @@ page can request fullscreen on the browser host. The browser decides
 whether to accept. Language, insets and color, contrast and motion preferences
 update the window's signals. The bundled client reports preference changes
 through the appearance callback. The host does not provide separate popup
-surfaces, browser file services, file drops, embedded WebViews or font downloads.
+surfaces, embedded WebViews or font downloads.
 
 The transport test uses a loopback socket. Run the remote tests with
 `cargo test --no-default-features --features remote-web --lib remote::`.
@@ -121,3 +121,61 @@ share that thread if application code returns promptly.
    send remaining messages before closing. A reconnect starts with a new
    handshake and new UI. The [built-in host](../src/remote/mod.rs) uses
    the same session API.
+
+## Working with the user's browser
+
+Use `Server::start_with` or `Session::accept_with` for a per-page
+`Browser`. It is a weak address and can travel to a background executor.
+An open file or pending call never keeps a closed page alive. Up to 64
+requests can be in flight. A full queue reports `WouldBlock`.
+
+```rust
+use fuju::remote::{FileDrop, Server};
+
+fn start() -> std::io::Result<Server> {
+    Server::start_with("127.0.0.1:0", "Import", |ui, page| {
+        page.enable_file_drop().unwrap();
+        let status = ui.state("Drop a file here".to_owned());
+        let results = ui.inbox(move |cx, message| { status.set(cx, message); });
+        ui.text(status).padding(30.).on_drop(move |cx, data: &FileDrop, _| {
+            let files = data.clone();
+            let results = results.clone();
+            cx.task(async move {
+                let result = async {
+                    let items = files.files().await?;
+                    let Some(first) = items.first() else { return Ok(String::new()) };
+                    let reader = first.open().await?;
+                    let bytes = reader.read(4 * 1024 * 1024).await?;
+                    Ok::<_, std::io::Error>(format!("{} ({} bytes)", first.name(), bytes.len()))
+                }.await;
+                let _ = results.send(result.unwrap_or_else(|e| e.to_string()));
+            });
+            true
+        });
+    })
+}
+```
+
+- Drop events advertise files during hover. The page supplies the list
+  on release. `FileDrop::files`, `Browser::pick_files`, `pasted_files`
+  and `clipboard_image` give references. Treat all names and bytes as
+  untrusted. Never join a supplied name directly to a server path.
+- Use `on_paste` and start clipboard reads during the gesture. The browser
+  retains that paste until another key, click, write or a five-second
+  timeout. The image call supplies a PNG when possible. Reading outside
+  a paste can require permission.
+- Open a file for a snapshot. `read_at` fetches at most 60 KiB per call.
+  `read(limit)` checks size before requesting any data. Listing a directory
+  or opening a file does not send its contents. The page releases handles
+  when the last reference drops. Entry lists share a four-million-unit
+  UTF-16 limit while they are being assembled.
+- `pickers()` reports available File System Access APIs after connection.
+  Request a picker or call `open_url` during a click or key gesture.
+  Browsers without those pickers can open files through a file input and
+  receive downloads. A directory selected by the user provides `entries`
+  and `create_file`.
+- File handles with write access provide `create_writer`. Each
+  `write_all` waits for acknowledgements. Drop the writer to abort or
+  call `finish` to commit. An interrupted write cannot be committed.
+  `download(name)` uses the same API and buffers data in the browser
+  until `finish`. Completion means the browser has offered the download.

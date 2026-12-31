@@ -1321,6 +1321,7 @@ dependencies = [
  "cc",
  "clipboard-win",
  "cosmic-text",
+ "futures-channel",
  "futures-lite",
  "gdkx11",
  "getrandom",

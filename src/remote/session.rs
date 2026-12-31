@@ -12,13 +12,25 @@ impl Session {
         build: impl FnOnce(&mut Ui),
         wake: impl Fn() + Send + Sync + 'static,
     ) -> io::Result<Self> {
+        Self::accept_with(hello, title, |ui, _| build(ui), wake)
+    }
+
+    /// Like [Self::accept], with a weak address for this page's services.
+    pub fn accept_with(
+        hello: &[u8],
+        title: &str,
+        build: impl FnOnce(&mut Ui, Browser),
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Self> {
         let Input::Hello(size, scale, features, language) = parse(hello)? else {
             return Err(invalid());
         };
         catch_unwind(AssertUnwindSafe(|| {
-            let mut app = App::new(build);
-            app.set_waker(wake);
-            Self::new(app, title, size, scale, features, language)
+            let wake = Arc::new(wake);
+            let services = browser::Services::new(wake.clone());
+            let mut app = App::new(|ui| build(ui, services.address()));
+            app.set_waker(move || wake());
+            Self::new(app, title, size, scale, features, language, services)
         }))
         .map_err(|_| io::Error::other("page construction panicked"))
     }
@@ -33,10 +45,11 @@ impl Session {
         })
     }
 
-    /// Request a browser frame after the UI wake callback runs.
+    /// Schedule the next UI frame after a wake callback. Network-only
+    /// service requests can drain without waking the display.
     pub fn wake(&mut self) {
         if !self.ended {
-            self.request();
+            self.schedule();
         }
     }
 
@@ -56,6 +69,7 @@ impl Session {
     /// Send every returned buffer as a separate binary message in order.
     /// Drain after accept, receive, update and wake, including a final close.
     pub fn take_messages(&mut self) -> Vec<Vec<u8>> {
+        self.services.drain(&mut self.dom.messages);
         self.dom.messages.drain(..).map(|m| m.0).collect()
     }
 
@@ -75,7 +89,16 @@ impl Session {
             self.ended = true;
             self.dom.messages.clear();
         }
+        if self.ended {
+            self.services.close();
+        }
         result
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.services.close();
     }
 }
 

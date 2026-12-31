@@ -54,8 +54,19 @@ impl View<'_> {
         mut drop: impl FnMut(&mut Cx, &T, Point) -> bool + 'static,
     ) -> Self {
         self.on_event(move |cx, e| {
-            matches!(e,Event::Drag{phase:DragPhase::Drop,position,data}
-            if data.get::<T>().is_some_and(|v|drop(cx,v,*position)))
+            let Event::Drag {
+                phase,
+                position,
+                data,
+            } = e
+            else {
+                return false;
+            };
+            data.get::<T>().is_some_and(|v| match phase {
+                DragPhase::Over => true,
+                DragPhase::Drop => drop(cx, v, *position),
+                _ => false,
+            })
         })
     }
 }
@@ -113,13 +124,13 @@ impl App {
         self.tree.borrow_mut().changed = true;
         true
     }
-    pub(super) fn drag_move(&mut self, position: Point) {
+    pub(super) fn drag_move(&mut self, position: Point) -> bool {
         let target = self
             .hit_test(position)
             .filter(|&id| self.available(id) && self.in_scope(id));
         let path = self.path(target);
         let Some(active) = &mut self.drag.active else {
-            return;
+            return false;
         };
         active.position = position;
         let data = active.data.clone();
@@ -139,7 +150,7 @@ impl App {
                 self.send(id, &event(DragPhase::Enter), false);
             }
         }
-        self.route(&path, &event(DragPhase::Over));
+        self.route(&path, &event(DragPhase::Over))
     }
     pub(super) fn finish_drag(&mut self, position: Option<Point>) -> bool {
         self.drag.candidate = None;
@@ -184,7 +195,8 @@ impl App {
     }
     /// Native file drags use a `Vec<PathBuf>` payload. A web host may pass
     /// its own typed file handles instead.
-    pub fn drag_external(&mut self, data: DragData, position: Point) {
+    /// Returns true when a target accepts this payload during hover.
+    pub fn drag_external(&mut self, data: DragData, position: Point) -> bool {
         self.flush();
         if self
             .drag
@@ -204,8 +216,9 @@ impl App {
                 position,
             });
         }
-        self.drag_move(position);
+        let accepted = self.drag_move(position);
         self.flush();
+        accepted
     }
     pub fn drop_external(&mut self, data: DragData, position: Point) -> bool {
         self.drag_external(data, position);

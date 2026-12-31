@@ -53,6 +53,15 @@ impl Server {
         title: impl Into<String>,
         build: impl Fn(&mut Ui) + Send + Sync + 'static,
     ) -> io::Result<Self> {
+        Self::start_with(addr, title, move |ui, _| build(ui))
+    }
+
+    /// Like [Self::start], with a weak address for the connected browser.
+    pub fn start_with(
+        addr: impl ToSocketAddrs,
+        title: impl Into<String>,
+        build: impl Fn(&mut Ui, super::Browser) + Send + Sync + 'static,
+    ) -> io::Result<Self> {
         let socket = TcpListener::bind(addr)?;
         let address = socket.local_addr()?;
         if address.ip().is_unspecified() {

@@ -16,6 +16,10 @@
 //! is plain HTTP. This host serves a single surface per page.
 
 mod accessibility;
+mod browser;
+pub use browser::{
+    Browser, BrowserFile, FileDrop, FileKind, FileReader, FileWriter, PickOptions, PickerFeatures,
+};
 pub mod client;
 mod clipboard;
 mod fields;
@@ -46,7 +50,7 @@ fn serve_page(
     stream: TcpStream,
     tail: Vec<u8>,
     title: &str,
-    build: &impl Fn(&mut Ui),
+    build: &impl Fn(&mut Ui, Browser),
 ) -> io::Result<()> {
     stream.set_nonblocking(true)?;
     let mut poll = Poll::new()?;
@@ -66,7 +70,7 @@ fn serve_page(
         if events.iter().any(|e| e.token() == WAKE)
             && let Some(page) = &mut page
         {
-            page.request();
+            page.wake();
             page.send(&mut socket)?;
         }
         // Drain readiness, including an initial message coalesced with Upgrade.
@@ -86,7 +90,7 @@ fn serve_page(
                 p.receive(&input)?;
             } else {
                 let waker = waker.clone();
-                page = Some(Session::accept(&input, title, build, move || {
+                page = Some(Session::accept_with(&input, title, build, move || {
                     let _ = waker.wake();
                 })?);
             }
@@ -157,6 +161,7 @@ pub struct Session {
     delayed: Option<std::time::Instant>,
     caret: Option<(crate::Rect, u8)>,
     clipboard: clipboard::Clipboard,
+    services: Arc<browser::Services>,
 }
 
 impl Session {
@@ -167,6 +172,7 @@ impl Session {
         scale: f32,
         features: i32,
         language: String,
+        services: Arc<browser::Services>,
     ) -> Self {
         if features & 2 != 0 {
             app.set_editing_convention(crate::EditingConvention::Apple);
@@ -200,14 +206,15 @@ impl Session {
             delayed: None,
             caret: None,
             clipboard: Default::default(),
+            services,
         };
         page.request();
         page
     }
     fn send(&mut self, socket: &mut WebSocket<mio::net::TcpStream>) -> io::Result<()> {
-        for bytes in self.dom.messages.drain(..) {
+        for bytes in self.take_messages() {
             // WouldBlock leaves the frame queued in tungstenite.
-            pending(socket.write(Message::Binary(bytes.0.into())))?;
+            pending(socket.write(Message::Binary(bytes.into())))?;
         }
         Ok(())
     }
@@ -282,6 +289,13 @@ impl Session {
         match input {
             Input::Hello(..) => return Err(invalid()),
             Input::Other => {}
+            Input::Features(bits) => self.services.set_features(bits),
+            Input::Service(response) => {
+                self.services.answer(response)?;
+                // A pending file read can now request the next chunk.
+                // Browser animation frames may be paused in background tabs.
+                self.app.flush();
+            }
             Input::Language(language) => self.app.set_language(language),
             Input::Clipboard {
                 id,
@@ -317,6 +331,9 @@ impl Session {
                         self.paste();
                     }
                     self.request();
+                } else if c.slot == 21 {
+                    self.services
+                        .file_drag(&mut self.app, &c.args, &mut self.dom.messages)?;
                 } else if !matches!(c.slot, 0..=6 | 10 | 13..=16 | 20) {
                     return Ok(true);
                 } else if c.args.first() != Some(&f64::from(WINDOW)) {
