@@ -28,12 +28,22 @@ pub struct WindowContext<'a> {
     pub clipboard: &'a mut Clipboard,
     #[cfg(feature = "webview")]
     pub webviews: &'a mut webview::WebViews,
+    #[cfg(target_os = "ios")]
+    paste_target: Option<std::ptr::NonNull<std::ffi::c_void>>,
     fonts: &'a mut Fonts,
     renderer: &'a mut Renderer,
     proxy: WindowProxy,
     pending: &'a mut VecDeque<WindowSpec>,
 }
 impl WindowContext<'_> {
+    /// A borrowed UIKit UIPasteConfigurationSupporting object. An application
+    /// can use it as the weak target of a UIPasteControl on the main thread.
+    /// The object belongs to the window. Do not modify it or retain the pointer.
+    #[cfg(target_os = "ios")]
+    pub fn ios_paste_target(&self) -> Option<std::ptr::NonNull<std::ffi::c_void>> {
+        self.paste_target
+    }
+
     /// Replace this window's application fonts, including the set used on resume.
     /// An empty slice restores system fonts alone.
     pub fn set_fonts(&mut self, faces: &[Typeface]) -> Result<(), String> {
@@ -163,6 +173,11 @@ impl Host {
         let surface = &mut self.windows[index];
         WindowContext {
             app: &mut surface.spec.app,
+            #[cfg(target_os = "ios")]
+            paste_target: surface
+                .keyboard
+                .as_ref()
+                .and_then(|k| std::ptr::NonNull::new(k.paste_target())),
             fonts: &mut surface.spec.fonts,
             renderer: &mut surface.renderer,
             window: &surface.window,

@@ -52,3 +52,16 @@ publishes a committed value after the marked range goes away. Use
 `View::editing` to observe composition. If validation rejects an edit,
 the next snapshot restores the application value. UIKit expresses a
 selection as an ordered range and does not preserve which end moved.
+## System paste controls
+
+A host that draws an editing toolbar can place a UIKit `UIPasteControl`
+in it. In the window event hook, `WindowContext::ios_paste_target()`
+returns the borrowed object to assign to the control's weak `target`.
+Pass it to the UIKit side on the main thread. It follows the window's
+current editor. Do not retain the raw pointer or change the text view.
+
+The control and the system Paste command both reach
+[`on_paste`](windows.md#taking-over-a-paste). With no handler consuming
+the event, the first provider's plain text goes to the selection. Moving
+the selection, typing, changing editors or starting a newer paste before
+the provider returns discards the older result.

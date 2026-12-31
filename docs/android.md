@@ -103,7 +103,9 @@ copy gives each item a fresh content URI and removes the previous
 staged files. Both methods return false if registration is missing.
 Plain text and HTML work without this provider.
 
-During a paste, `Clipboard::read_documents` enumerates content URIs
+The input connection routes the system Paste command to
+[`on_paste`](windows.md#taking-over-a-paste) after ending the active
+edit batch. During a paste, `Clipboard::read_documents` enumerates content URIs
 with their MIME types and suggested names. Treat names as display
 labels. To avoid blocking the event loop, move a `ClipboardDocument`
 to a worker and call `read(max_bytes)` there. Read promptly because the

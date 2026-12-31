@@ -5,6 +5,8 @@ use crate::*;
 pub(crate) enum Update {
     Edit(i64, Option<TextEdit>),
     Enter(i64),
+    #[cfg(any(test, target_os = "ios", target_os = "android"))]
+    Paste(i64, Option<String>),
     #[cfg(target_os = "android")]
     Insets([i32; 4]),
 }
@@ -44,6 +46,17 @@ impl InputMirror {
     pub fn receive(&mut self, app: &mut App, update: Update) {
         match update {
             Update::Edit(session, edit) => self.edit(app, session, edit),
+            #[cfg(any(test, target_os = "ios", target_os = "android"))]
+            Update::Paste(session, text) => {
+                app.flush();
+                if self.accepts(app, session)
+                    && !app.event(Event::TextCommand(TextCommand::Paste))
+                    && self.accepts(app, session)
+                    && let Some(text) = text
+                {
+                    app.event(Event::Paste(text));
+                }
+            }
             Update::Enter(session) => {
                 app.flush();
                 if !self.accepts(app, session) {
@@ -185,6 +198,36 @@ mod tests {
         assert_eq!(app.field(id).unwrap().text, "拼");
         app.key_input(KeyInput::press("Enter", Modifiers::default()));
         assert_eq!(app.field(id).unwrap().text, "拼\n");
+    }
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    #[test]
+    fn paste_falls_back_to_the_editor_only_if_the_same_selection_is_still_current() {
+        let mut app = App::new(|ui| {
+            let draft = ui.state(String::new());
+            let mut count = 0;
+            ui.text_field(draft).test_id("draft").on_paste(move |cx| {
+                count += 1;
+                if count == 2 {
+                    draft.set(cx, "replaced".to_owned());
+                }
+                count == 1
+            });
+        });
+        let id = app.find("draft").unwrap();
+        app.focus(Some(id));
+        let mut mirror = InputMirror::default();
+        mirror.refresh(&app);
+        let session = mirror.session;
+        let paste = |s| Update::Paste(s, Some("plain".to_owned()));
+        mirror.receive(&mut app, paste(session));
+        assert_eq!(app.field(id).unwrap().text, "");
+        mirror.receive(&mut app, paste(session));
+        assert_eq!(app.field(id).unwrap().text, "replaced");
+        assert!(mirror.refresh(&app));
+        mirror.receive(&mut app, paste(session));
+        assert_eq!(app.field(id).unwrap().text, "replaced");
+        mirror.receive(&mut app, paste(mirror.session));
+        assert!(app.field(id).unwrap().text.contains("plain"));
     }
     #[test]
     fn queued_edits_survive_a_round_trip_but_not_a_correction_or_focus_change() {

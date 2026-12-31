@@ -38,6 +38,11 @@ unsafe extern "C" {
         show: bool,
     );
     fn fj_input_caret(peer: *mut c_void, x: f32, y: f32, width: f32, height: f32);
+    #[cfg(target_os = "ios")]
+    fn fj_input_install_paste(
+        peer: *mut c_void,
+        paste: unsafe extern "C" fn(*const c_void, i64, *const u8, usize),
+    );
     fn fj_input_show(peer: *mut c_void);
     fn fj_input_drop(peer: *mut c_void);
 }
@@ -84,6 +89,10 @@ impl Keyboard {
         unsafe {
             mac::install(peer);
         }
+        #[cfg(target_os = "ios")]
+        unsafe {
+            fj_input_install_paste(peer, paste);
+        }
         Ok(Self {
             id,
             peer,
@@ -91,6 +100,11 @@ impl Keyboard {
             mirror: InputMirror::default(),
             caret: None,
         })
+    }
+
+    #[cfg(target_os = "ios")]
+    pub(super) fn paste_target(&self) -> *mut c_void {
+        self.peer
     }
 
     pub fn sync(&mut self, app: &App) -> Result<(), String> {
@@ -186,5 +200,20 @@ unsafe extern "C" fn changed(sender: *const c_void, session: i64, input: *const 
         let _ = sender
             .events
             .send_event(HostEvent(Message::TextInput(sender.id, change)));
+    }));
+}
+
+#[cfg(target_os = "ios")]
+unsafe extern "C" fn paste(owner: *const c_void, session: i64, data: *const u8, len: usize) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // UIKit calls on the main thread with the keyboard still installed.
+        let sender = unsafe { &*owner.cast::<Sender>() };
+        let text = (!data.is_null()).then(|| {
+            String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(data, len) }).into_owned()
+        });
+        let _ = sender.events.send_event(HostEvent(Message::TextInput(
+            sender.id,
+            Update::Paste(session, text),
+        )));
     }));
 }

@@ -180,6 +180,14 @@ extern "system" fn deliver(
             }
             1 => Update::Enter(session),
             2 => Update::Insets([a, b, c, d]),
+            3 => Update::Paste(
+                session,
+                if value.is_null() {
+                    None
+                } else {
+                    env.get_string(&value).ok().map(Into::into)
+                },
+            ),
             _ => return,
         };
         let _ = events.send_event(HostEvent(Message::TextInput(id, update)));
