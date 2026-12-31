@@ -61,7 +61,7 @@ The draft belongs to the open branch. To keep the draft when the branch closes, 
 
 macOS and iOS use Metal and Core Text. Windows uses Direct3D 11 and DirectWrite. Linux and Android use wgpu with WGSL. The remote host has no WebAssembly build step. Headless applications can provide their own `TextSystem` and `PaintTarget`.
 
-For Apple builds install the matching Xcode SDK. Windows builds use the MSVC toolchain and Windows SDK. Linux uses Wayland or X11 and a Vulkan or GLES driver. Install system fonts for the languages the application displays. Linux WebView additionally needs WebKitGTK 4.1. The mobile entry points need an application shell. Android uses NativeActivity and the API 30 image decoder.
+For Apple builds install the matching Xcode SDK. Windows builds use the MSVC toolchain and Windows SDK. Linux uses Wayland or X11 and a Vulkan or GLES driver. Install system fonts for the languages the application displays. Linux WebView additionally needs WebKitGTK 4.1 and libXext. The mobile entry points need an application shell. Android uses NativeActivity and the API 30 image decoder.
 
 ## Build on the core
 

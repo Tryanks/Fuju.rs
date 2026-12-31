@@ -91,16 +91,18 @@ returns the error from `native::run`.
 ## Placement and platforms
 
 A native overlay sits above the GPU surface. Its edges follow the transformed
-bounds and round to the nearest device pixel. Hidden, disabled, rotated,
-flipped, translucent or partially clipped pages stay hidden. Native
-children have rectangular bounds. Opening a Fuju popup hides pages outside
+bounds and round to the nearest device pixel. Scrolling or clipping
+a rectangular region changes the visible area and its hit target without
+resizing the document. Hidden, disabled, rotated, flipped, translucent
+or fully clipped pages stay hidden. If a rounded clip cuts into the page,
+hide it or use a composited page on Linux. Opening a Fuju popup hides pages outside
 that popup. Hide the page explicitly while custom overlays cover it.
 
 | Platform | Child view |
 | --- | --- |
-| macOS and iOS | WKWebView, positioned directly in the parent view |
+| macOS and iOS | WKWebView inside a clipping view |
 | Windows | WebView2, requires the WebView2 Runtime |
-| Linux X11 | WebKitGTK 4.1 with GTK 3. On Debian or Ubuntu install `libwebkit2gtk-4.1-dev` to build. |
+| Linux X11 | WebKitGTK 4.1 with GTK 3. On Debian or Ubuntu install `libwebkit2gtk-4.1-dev` and `libxext-dev` to build. |
 | Linux Wayland | WebKitGTK 4.1, composited inside the scene. Uses the same build packages as X11. |
 | Android | System WebView in a child window. Add the [Android companion](android.md) to the host. |
 | Remote Web | The native overlay is local to the window and is absent from the remote scene. |
@@ -112,7 +114,8 @@ frames through CPU memory. Use modest viewport sizes. GTK keeps one
 snapshot in flight and forwards pointer, scroll and keyboard events to
 the web view. The input method uses the parent window and the browser's
 caret position. The native overlay restrictions above apply to X11's
-default mode.
+default mode. X11 uses the Shape extension for partial rectangles. Without it,
+the host hides partially clipped child windows.
 
 On Android the panel supports rectangular clipping. The document keeps
 its size and scroll position as the visible portion changes. Hiding it
