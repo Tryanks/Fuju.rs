@@ -56,10 +56,7 @@ fn browser_handshake_first_frame_and_reset_after_refusal() {
         .set_read_timeout(Some(Duration::from_secs(15)))
         .unwrap();
     let (mut ws, _) = tungstenite::client(request, stream).unwrap();
-    let mut hello = vec![1, 4, 0, 0, 0, 0, 0];
-    for n in [400f64, 200., 800., 400., 2.] {
-        hello.extend(n.to_le_bytes())
-    }
+    let hello = handshake();
     ws.send(Message::binary(hello)).unwrap();
     assert_eq!(receive(&mut ws, 1), [1, 4, 0, 0, 0]);
     receive(&mut ws, 2);
@@ -233,4 +230,47 @@ fn interleaved_clipboard_replies_keep_their_owner_and_split_utf16() {
             (crate::ClipboardFormat::Text, Some("😀".to_owned()))
         ]
     );
+}
+
+fn handshake() -> Vec<u8> {
+    let mut hello = vec![1, 4, 0, 0, 0, 0, 0];
+    for n in [400f64, 200., 800., 400., 2.] {
+        hello.extend(n.to_le_bytes());
+    }
+    hello
+}
+
+#[test]
+fn an_embedded_host_can_drop_a_failed_page_without_stopping_its_neighbor() {
+    assert!(client::html("hello", "x&y").is_err());
+    let mut second = Session::accept(
+        &handshake(),
+        "B",
+        |ui| {
+            ui.text("page B");
+        },
+        || {},
+    )
+    .unwrap();
+    let mut first = Session::accept(&handshake(), "A", |_| {}, || {}).unwrap();
+    assert!(first.receive(&[2, 0xff]).is_err());
+    assert!(first.is_closed());
+    first.wake();
+    assert!(first.take_messages().is_empty());
+    assert_eq!(
+        second
+            .take_messages()
+            .iter()
+            .map(|b| b[0])
+            .collect::<Vec<_>>(),
+        [1, 2, 4]
+    );
+    second
+        .update(|app| {
+            let window = app.window();
+            app.update(|cx| window.close(cx));
+        })
+        .unwrap();
+    assert!(second.is_closed());
+    assert_eq!(second.take_messages().last().unwrap()[0], 11);
 }

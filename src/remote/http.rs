@@ -10,11 +10,8 @@ use tungstenite::handshake::{
     server::{Request, create_response, write_response},
 };
 
-use crate::Ui;
+use super::{Ui, client};
 
-const INDEX: &str = include_str!("client/remote.html");
-const CORE: &str = include_str!("client/fuju_domweb.core.js");
-const CLIENT: &str = include_str!("client/fuju_remote.js");
 const HEADER_LIMIT: usize = 16 * 1024;
 const MAX_CONNECTIONS: usize = 32;
 
@@ -156,13 +153,7 @@ impl Site {
             host
         };
         let origin = format!("http://{host}");
-        let escaped = title
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-        let html = INDEX
-            .replace("__FUJU_TOKEN__", &token)
-            .replace("__FUJU_APP_TITLE__", &escaped);
+        let html = client::html(&title, &token).expect("generated hexadecimal token");
         Self {
             title,
             host,
@@ -205,8 +196,8 @@ impl Site {
         }
         let (ty, data) = match path {
             "/" => ("text/html", self.html.as_str()),
-            "/fuju_domweb.core.js" => ("text/javascript", CORE),
-            "/fuju_remote.js" => ("text/javascript", CLIENT),
+            "/fuju_domweb.core.js" => ("text/javascript", client::CORE),
+            "/fuju_remote.js" => ("text/javascript", client::REMOTE),
             "/socket" => {
                 let response = create_response(&req).map_err(io::Error::other)?;
                 write_response(stream, &response).map_err(io::Error::other)?;

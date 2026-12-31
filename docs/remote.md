@@ -91,3 +91,33 @@ surfaces, browser file services, file drops, embedded WebViews or font downloads
 
 The transport test uses a loopback socket. Run the remote tests with
 `cargo test --no-default-features --features remote-web --lib remote::`.
+
+## Embedding the page in an existing host
+
+Use `remote::Session` for an application with its own HTTP router and
+WebSocket transport. Serve `remote::client::html(title, token)?` at a URL
+ending in a slash. Serve `client::CORE` as `fuju_domweb.core.js` and
+`client::REMOTE` as `fuju_remote.js` in the same directory. The client
+opens a relative `socket?t=…` URL. The token may be empty if the host
+uses its own session mechanism.
+
+The host owns authentication, origin checks, connection limits and
+transport encryption. Authorize the upgrade before creating any UI.
+The page protocol does not authenticate the peer. Use a separate
+session per connected page. Keep it on one thread. Multiple pages may
+share that thread if application code returns promptly.
+
+1. Limit incoming messages to `remote::MAX_MESSAGE_BYTES`. Pass the first
+   complete binary message to `Session::accept(hello, title, build, wake)`.
+   The wake callback posts a notification to the UI thread.
+2. After accepting and after every operation, drain `take_messages()`.
+   Send each buffer as one binary WebSocket message in order. Bound the
+   outgoing queue. A slow connection must wait for writes or disconnect.
+   Dropping an arbitrary frame breaks later incremental updates.
+3. Call `receive(bytes)` once per subsequent binary message. On a wake
+   notification call `wake()`. A host can call `update` to work with the
+   mounted `App` between messages.
+4. Close and drop the session on any error. If `is_closed()` is true,
+   send remaining messages before closing. A reconnect starts with a new
+   handshake and new UI. The [built-in host](../src/remote/mod.rs) uses
+   the same session API.

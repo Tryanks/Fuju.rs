@@ -16,10 +16,12 @@
 //! is plain HTTP. This host serves a single surface per page.
 
 mod accessibility;
+pub mod client;
 mod clipboard;
 mod fields;
 mod frame;
 mod http;
+mod session;
 mod wire;
 
 pub use http::Server;
@@ -55,11 +57,11 @@ fn serve_page(
     let waker = Arc::new(Waker::new(poll.registry(), WAKE)?);
     let config = WebSocketConfig::default()
         .read_buffer_size(8192)
-        .max_message_size(Some(131072))
-        .max_frame_size(Some(131072))
+        .max_message_size(Some(MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_MESSAGE_BYTES))
         .max_write_buffer_size(128 * 1024 * 1024);
     let mut socket = WebSocket::from_partially_read(stream, tail, Role::Server, Some(config));
-    let mut page: Option<Page> = None;
+    let mut page: Option<Session> = None;
     loop {
         if events.iter().any(|e| e.token() == WAKE)
             && let Some(page) = &mut page
@@ -70,7 +72,7 @@ fn serve_page(
         // Drain readiness, including an initial message coalesced with Upgrade.
         loop {
             let input = match socket.read() {
-                Ok(Message::Binary(bytes)) => Input::parse(&bytes)?,
+                Ok(Message::Binary(bytes)) => bytes,
                 Ok(Message::Close(_)) => {
                     let _ = socket.flush();
                     return Ok(());
@@ -81,21 +83,12 @@ fn serve_page(
                 Err(e) => return Err(io::Error::other(e)),
             };
             if let Some(p) = &mut page {
-                if !p.dispatch(input)? {
-                    return Ok(());
-                }
-            } else if let Input::Hello(size, scale, features, language) = input {
-                page = Some(Page::new(
-                    build,
-                    title,
-                    size,
-                    scale,
-                    features,
-                    language,
-                    waker.clone(),
-                ));
+                p.receive(&input)?;
             } else {
-                return Err(invalid());
+                let waker = waker.clone();
+                page = Some(Session::accept(&input, title, build, move || {
+                    let _ = waker.wake();
+                })?);
             }
             if let Some(page) = &mut page {
                 page.send(&mut socket)?;
@@ -147,7 +140,13 @@ fn preferences(flags: i32) -> crate::Preferences {
     }
 }
 
-struct Page {
+/// The largest incoming binary WebSocket message the page host accepts.
+pub const MAX_MESSAGE_BYTES: usize = 128 * 1024;
+
+/// One connected DOM page. Keep the session on the UI thread which
+/// accepted it. Other threads may use [crate::Addr] to schedule work.
+/// A transport must deliver complete binary messages in order.
+pub struct Session {
     title: String,
     ended: bool,
     app: App,
@@ -160,24 +159,19 @@ struct Page {
     clipboard: clipboard::Clipboard,
 }
 
-impl Page {
+impl Session {
     fn new(
-        build: &impl Fn(&mut Ui),
+        mut app: App,
         title: &str,
         size: Size,
         scale: f32,
         features: i32,
         language: String,
-        waker: Arc<Waker>,
     ) -> Self {
-        let mut app = App::new(build);
         if features & 2 != 0 {
             app.set_editing_convention(crate::EditingConvention::Apple);
         }
         app.set_text_system(PortableFonts::default());
-        app.set_waker(move || {
-            let _ = waker.wake();
-        });
         app.set_language(language);
         app.update_window(|info| {
             info.preferences = preferences(features);
