@@ -21,6 +21,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev mesa-vulkan-drivers libvulkan1 fonts-dejavu-core
       - run: rustup update stable --no-self-update
+      - if: runner.os == 'macOS'
+        run: cargo +stable clippy --locked --all-features --all-targets -- -D warnings
+      - run: cargo +stable doc --locked --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
       - run: cargo +stable test --locked --all-features
       - run: cargo +stable test --locked --all-features --examples
   core:
