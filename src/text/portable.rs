@@ -1,26 +1,46 @@
 //! HarfRust shaping and system font discovery for Linux, Android and the headless server.
 use super::*;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
-use std::cell::RefCell;
+use std::{cell::RefCell, rc::Rc};
 
+/// A clone shares the same font inventory, shaping cache and fallback choices.
+#[derive(Clone)]
 pub struct PortableFonts {
-    pub(crate) system: RefCell<FontSystem>,
+    system: Rc<RefCell<FontSystem>>,
 }
 impl Default for PortableFonts {
     fn default() -> Self {
-        Self {
-            system: RefCell::new(FontSystem::new()),
-        }
+        let system = FontSystem::new();
+        #[cfg(target_os = "android")]
+        let system = {
+            // fontdb's Unix discovery excludes Android. Load the platform
+            // families before cosmic-text builds its font indices.
+            let (locale, mut db) = system.into_locale_and_db();
+            for dir in [
+                "/system/fonts",
+                "/product/fonts",
+                "/system_ext/fonts",
+                "/vendor/fonts",
+            ] {
+                db.load_fonts_dir(dir);
+            }
+            db.set_sans_serif_family("Roboto");
+            db.set_serif_family("Noto Serif");
+            db.set_monospace_family("Droid Sans Mono");
+            FontSystem::new_with_locale_and_db(locale, db)
+        };
+        Self::from_system(system)
     }
 }
 impl PortableFonts {
     pub fn from_system(fonts: FontSystem) -> Self {
         Self {
-            system: RefCell::new(fonts),
+            system: Rc::new(RefCell::new(fonts)),
         }
     }
+    /// Register fonts before the first layout and rasterization.
     pub fn add_font(&mut self, bytes: Vec<u8>) {
-        self.system.get_mut().db_mut().load_font_data(bytes)
+        self.system.borrow_mut().db_mut().load_font_data(bytes)
     }
     pub(crate) fn buffer(&self, text: &str, font: &Font, scale: f32) -> Buffer {
         let mut fs = self.system.borrow_mut();

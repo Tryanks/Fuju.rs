@@ -167,7 +167,7 @@ impl Tree {
             self.collect_overlays(self.nodes[id].children[i])
         }
     }
-    fn prepare(&mut self, id: NodeId, font: Font, color: Color) {
+    fn prepare(&mut self, id: NodeId, font: Font, color: Color, in_stack: bool) {
         if self.structure && !self.nodes[id].fragment {
             let mut children = Vec::new();
             for &child in &self.nodes[id].children {
@@ -195,14 +195,19 @@ impl Tree {
         }
         if n.dirty {
             let mut style = n.style.clone();
+            if in_stack && n.overlay.is_none() {
+                style.grid_row = taffy::prelude::line(1);
+                style.grid_column = taffy::prelude::line(1);
+            }
             if n.hidden {
                 style.display = taffy::Display::None
             }
             self.layout.set_style(n.layout, style).unwrap();
             n.dirty = false;
         }
+        let stacked = n.stack || (n.fragment && in_stack);
         for i in 0..n.children.len() {
-            self.prepare(self.nodes[id].children[i], font.clone(), color)
+            self.prepare(self.nodes[id].children[i], font.clone(), color, stacked)
         }
     }
     pub(super) fn compute(&mut self, fonts: &dyn TextSystem, size: Size) {
@@ -218,7 +223,7 @@ impl Tree {
             root.style.size = dims;
             root.dirty = true
         }
-        self.prepare(self.root, Font::default(), Color::BLACK);
+        self.prepare(self.root, Font::default(), Color::BLACK, false);
         let nodes = &mut self.nodes;
         let space = taffy::Size {
             width: Space::Definite(size.width),

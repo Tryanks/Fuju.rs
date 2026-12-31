@@ -252,32 +252,29 @@ impl View<'_> {
 }
 
 pub(crate) fn refresh_lists(rt: &mut Runtime, tree: &TreeRef) -> bool {
-    let ids: Vec<_> = {
-        let t = tree.borrow();
-        t.order
-            .iter()
-            .copied()
-            .filter(|&id| t.nodes[id].list.is_some())
-            .collect()
-    };
     let mut changed = false;
-    for id in ids {
-        // Mounting a row may remove another list. No tree borrow can span
-        // user code, including row disposal.
-        let Some(mut state) = tree
-            .borrow_mut()
-            .nodes
-            .get_mut(id)
-            .and_then(|n| n.list.take())
-        else {
-            continue;
+    let mut cursor = 0;
+    loop {
+        // The placement order stays fixed until the next layout. A row's
+        // removal may already have dropped a nested list from the slot map.
+        let (id, mut state) = {
+            let mut t = tree.borrow_mut();
+            loop {
+                let Some(&id) = t.order.get(cursor) else {
+                    return changed;
+                };
+                cursor += 1;
+                if let Some(state) = t.nodes.get_mut(id).and_then(|n| n.list.take()) {
+                    break (id, state);
+                }
+            }
         };
+        // No tree borrow can span user code, including row disposal.
         changed |= (state.refresh)(rt, tree, id, state.options);
         if let Some(n) = tree.borrow_mut().nodes.get_mut(id) {
             n.list = Some(state)
         }
     }
-    changed
 }
 
 /// A Fenwick tree over measured and estimated heights. Height changes and
@@ -490,9 +487,15 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
     fn refresh(&mut self, rt: &mut Runtime, tree: &TreeRef, parent: NodeId, opts: Options) -> bool {
         let t = tree.borrow();
         let node = &t.nodes[parent];
-        let view = node.local_size.height;
+        let clipped = node.world.inverse().map_or(Rect::default(), |inverse| {
+            inverse
+                .bounds(node.viewport)
+                .intersection(node.local_size.into())
+        });
+        let view = clipped.height;
         let width = node.content_size.width;
-        let pad = node.padding.y;
+        let layout_max = node.scroll_max.y;
+        let pad = node.padding.y - clipped.y;
         let gap = node
             .style
             .gap
@@ -526,7 +529,7 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             self.heights
                 .measured(row.index, t.nodes[row.id].local_size.height);
         }
-        let max = (self.heights.span(0, count) + 2. * pad - view).max(0.);
+        let max = (self.heights.span(0, count) - node.content_size.height).max(0.);
         let desired = if keep_end {
             max
         } else if let Some(a) = self.anchor
@@ -540,17 +543,23 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         let scroll = desired.clamp(0., max);
         drop(t);
 
-        let first = self.heights.index(scroll - pad);
-        self.anchor = (count > 0).then(|| Anchor {
-            index: first,
-            offset: scroll - self.heights.top(first),
-        });
-        self.previous = Some(Position {
-            scroll,
-            at_end: scroll >= max,
-        });
-        let start = self.heights.index(scroll - pad - opts.overscan);
-        let end = (self.heights.index(scroll - pad + view + opts.overscan) + 1).min(count);
+        let mut start = self.heights.index(scroll - pad - opts.overscan);
+        let mut end = (self.heights.index(scroll - pad + view + opts.overscan) + 1).min(count);
+        // A large estimate can predict only one new row per layout pass.
+        // Grow a short measured range geometrically while it still fails to
+        // fill the viewport. Once covered, trim to the requested overscan.
+        if !moved && !self.changed && !self.rows.is_empty() {
+            let first = self.rows.values().map(|row| row.index).min().unwrap();
+            let last = first + self.rows.len();
+            if self.heights.span(first, last) < view + opts.overscan * 2. {
+                if start < first && end >= first {
+                    start = start.min(first.saturating_sub(self.rows.len()));
+                }
+                if end > last && start <= last {
+                    end = end.max(last.saturating_add(self.rows.len()).min(count));
+                }
+            }
+        }
 
         let mut changed = false;
         if self.changed
@@ -597,6 +606,20 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             self.heights.span(end, count),
             end == count,
         );
+        // Estimates use f64 sums. The host clamps scrolling to a layout
+        // computed using f32. Once spacers and rows have settled, that
+        // exact limit wins, or the last fraction would request frames forever.
+        let max = if changed { max } else { layout_max };
+        let scroll = if keep_end { max } else { scroll.min(max) };
+        let first = self.heights.index(scroll - pad);
+        self.anchor = (count > 0).then(|| Anchor {
+            index: first,
+            offset: scroll - self.heights.top(first),
+        });
+        self.previous = Some(Position {
+            scroll,
+            at_end: scroll >= max,
+        });
         if current != scroll {
             t.nodes[parent].scroll.y = scroll;
             t.changed = true;

@@ -16,8 +16,12 @@ pub struct App {
     focus: Option<NodeId>,
     hover: Option<NodeId>,
     pressed: Option<NodeId>,
+    touch: Option<route::Contact>,
+    hover_path: Vec<NodeId>,
     clipboard: Option<String>,
+    transfer: Option<(NodeId, edit::Transfer)>,
     focus_stack: Vec<(NodeId, Option<NodeId>)>,
+    retry_layout: bool,
     clear: Color,
     window_focused: bool,
 }
@@ -25,7 +29,7 @@ impl App {
     pub fn new(build: impl FnOnce(&mut Ui)) -> Self {
         let mut rt = Runtime::new();
         let scope = rt.root();
-        let tree = Tree::new(scope);
+        let tree = Tree::new(scope, rt.state(scope, Vec::new()));
         let parent = tree.borrow().root;
         build(&mut Ui {
             rt: &mut rt,
@@ -42,8 +46,12 @@ impl App {
             focus: None,
             hover: None,
             pressed: None,
+            touch: None,
+            hover_path: vec![],
             clipboard: None,
+            transfer: None,
             focus_stack: vec![],
+            retry_layout: false,
             clear: Color::WHITE,
             window_focused: true,
         }
@@ -59,8 +67,8 @@ impl App {
         t.layout_dirty = true;
         t.changed = true;
     }
-    #[cfg(feature = "native")]
-    pub(crate) fn mark_failed(&mut self) {
+    /// Stop callbacks after catching an unwinding application panic in a custom host.
+    pub fn mark_failed(&mut self) {
         self.rt.mark_failed()
     }
     pub fn set_clear(&mut self, c: Color) {
@@ -71,7 +79,12 @@ impl App {
         self.rt.set_waker(f)
     }
     pub fn resize(&mut self, size: Size, scale: f32) {
-        if !size.width.is_finite() || !size.height.is_finite() || scale <= 0. || !scale.is_finite()
+        if size.width < 0.
+            || size.height < 0.
+            || !size.width.is_finite()
+            || !size.height.is_finite()
+            || scale <= 0.
+            || !scale.is_finite()
         {
             return;
         }
@@ -112,39 +125,53 @@ impl App {
         self.tree.borrow_mut().timeline.advance(&mut self.rt, dt);
         self.flush()
     }
+    fn layout(&mut self) {
+        let mut t = self.tree.borrow_mut();
+        if t.layout_dirty || t.structure {
+            t.compute(self.fonts.as_ref(), self.size);
+        }
+        t.place_all(self.fonts.as_ref(), self.size);
+    }
     pub fn flush(&mut self) {
         for _ in 0..32 {
             self.rt.flush();
-            if !self.tree.borrow().changed {
-                break;
+            if !self.tree.borrow().changed && !self.has_requests() {
+                return;
             }
+            self.layout();
+            if ui::refresh_lists(&mut self.rt, &self.tree)
+                || self.sync_overlays()
+                || self.release_inactive_targets()
+                || self.deliver_requests()
+                || self.publish_geometry()
             {
-                let mut t = self.tree.borrow_mut();
-                if t.layout_dirty || t.structure {
-                    t.compute(self.fonts.as_ref(), self.size)
-                }
-                t.place_all(self.fonts.as_ref(), self.size);
+                continue;
             }
-            if !ui::refresh_lists(&mut self.rt, &self.tree) && !self.sync_overlays() {
-                break;
+            return;
+        }
+        // Last-pass virtualization may have removed nodes from the old paint order.
+        // Defer further row changes, but always publish a valid layout to the host.
+        self.rt.flush();
+        self.layout();
+        self.release_inactive_targets();
+        self.retry_layout = true;
+    }
+    fn publish_geometry(&mut self) -> bool {
+        let t = self.tree.borrow();
+        let mut changed = false;
+        for &id in &t.order {
+            let n = &t.nodes[id];
+            if let Some(signal) = n.geometry {
+                let geometry = Geometry {
+                    bounds: n.bounds,
+                    visible: n.viewport,
+                    scroll: n.scroll,
+                    max_scroll: n.scroll_max,
+                };
+                changed |= self.rt.run(n.scope, |cx| signal.set(cx, geometry));
             }
         }
-        let mut t = self.tree.borrow_mut();
-        let live = |id: &NodeId| {
-            t.nodes
-                .get(*id)
-                .is_some_and(|n| !n.hidden && n.effective_enabled)
-                && t.order.contains(id)
-        };
-        self.pressed = self.pressed.filter(live);
-        self.hover = self.hover.filter(live);
-        let prev = self.focus;
-        self.focus = self.focus.filter(live);
-        if self.focus != prev
-            && let Some(id) = prev
-        {
-            t.change(id, false)
-        }
+        changed
     }
     pub fn paint(&mut self, target: &mut dyn PaintTarget) {
         self.flush();
@@ -157,7 +184,18 @@ impl App {
             if n.viewport.is_empty() || n.effective_opacity <= 0. {
                 continue;
             }
-            let native = fields && n.editor.is_some();
+            let active = self.focus_stack.last().is_none_or(|&(scope, _)| {
+                let mut current = Some(id);
+                while let Some(node) = current {
+                    if node == scope {
+                        return true;
+                    }
+                    current = tree.nodes[node].parent;
+                }
+                false
+            });
+            let n = &mut tree.nodes[id];
+            let native = fields && n.editor.is_some() && active;
             if n.redraw || n.painted_as_field != native {
                 n.rebuild(
                     self.fonts.as_ref(),
@@ -181,7 +219,7 @@ impl App {
             }
         }
         target.end();
-        tree.changed = false;
+        tree.changed = std::mem::take(&mut self.retry_layout);
     }
     pub fn scene(&mut self) -> Scene {
         let mut scene = Scene::default();
@@ -218,7 +256,10 @@ impl App {
     }
     pub fn edit(&mut self, id: NodeId, text: String, selection: Range<usize>) -> bool {
         self.flush();
-        if !text.is_char_boundary(selection.start) || !text.is_char_boundary(selection.end) {
+        if !self.in_scope(id)
+            || !text.is_char_boundary(selection.start)
+            || !text.is_char_boundary(selection.end)
+        {
             return false;
         }
         let mut t = self.tree.borrow_mut();
@@ -269,7 +310,7 @@ impl App {
                 }
                 let name = if !n.name.is_empty() {
                     n.name.clone()
-                } else if n.role == Role::Text {
+                } else if matches!(n.role, Role::Text | Role::Button) && n.text.is_some() {
                     n.text.as_deref().unwrap_or_default().into()
                 } else {
                     n.placeholder.clone()
@@ -280,7 +321,7 @@ impl App {
                     role: n.role,
                     name,
                     bounds: n.bounds,
-                    disabled: !n.effective_enabled,
+                    disabled: !n.effective_enabled || !self.in_scope(id),
                     focused: self.focus == Some(id),
                     selected: n.selected,
                     focusable: n.focusable,

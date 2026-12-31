@@ -14,16 +14,20 @@ use winit::{
 mod images;
 pub use images::decode_image;
 mod accessibility;
+mod clipboard;
 #[cfg(target_vendor = "apple")]
 use crate::apple::{Fonts, Renderer};
 #[cfg(target_os = "windows")]
 use crate::win::{Fonts, Renderer};
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use crate::{PortableFonts as Fonts, gpu::Renderer};
+use clipboard::Clipboard;
 
 /// Initial configuration. An application owns its state across surface recreation.
 pub struct WindowSpec {
     pub app: App,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub fonts: Fonts,
     pub title: String,
     pub attributes: winit::window::WindowAttributes,
 }
@@ -32,10 +36,16 @@ impl WindowSpec {
         let mut app = App::new(build);
         #[cfg(target_vendor = "apple")]
         app.set_text_system(Fonts);
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(target_os = "windows")]
         app.set_text_system(Fonts::default());
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let fonts = Fonts::default();
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        app.set_text_system(fonts.clone());
         Self {
             app,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            fonts,
             title: title.into(),
             attributes: Window::default_attributes().with_inner_size(LogicalSize::new(900., 640.)),
         }
@@ -82,6 +92,7 @@ impl From<Access> for Message {
 }
 struct Host {
     proxy: EventLoopProxy<Message>,
+    clipboard: Clipboard,
     windows: Vec<Surface>,
     pending: Vec<WindowSpec>,
     error: Option<String>,
@@ -90,11 +101,11 @@ struct Surface {
     #[cfg(feature = "webview")]
     webviews: webview::WebViews,
     renderer: Renderer,
+    scene: Scene,
     adapter: Adapter,
     window: Arc<Window>,
     pointer: Point,
     mods: Modifiers,
-    touch: Option<u64>,
     ime: bool,
     spec: WindowSpec,
 }
@@ -104,6 +115,7 @@ fn launch(events: EventLoop<Message>, windows: Vec<WindowSpec>) -> Result<(), St
     }
     let mut host = Host {
         proxy: events.create_proxy(),
+        clipboard: Clipboard::default(),
         windows: vec![],
         pending: windows,
         error: None,
@@ -140,17 +152,17 @@ impl Surface {
             unsafe { Renderer::new(handle) }?
         };
         #[cfg(any(target_os = "linux", target_os = "android"))]
-        let renderer = Renderer::new(window.clone())?;
+        let renderer = Renderer::with_fonts(window.clone(), spec.fonts.clone())?;
         let mut surface = Self {
             #[cfg(feature = "webview")]
             webviews: Default::default(),
             window,
             renderer,
+            scene: Scene::default(),
             adapter,
             pointer: Point::ZERO,
             mods: Modifiers::default(),
             spec,
-            touch: None,
             ime: false,
         };
         surface.resize();
@@ -169,7 +181,7 @@ impl Surface {
         self.adapter
             .update_if_active(|| accessibility::update(&self.spec.app, &self.spec.title));
     }
-    fn input(&mut self, event: WindowEvent) -> Result<(), String> {
+    fn input(&mut self, event: WindowEvent, clipboard: &mut Clipboard) -> Result<(), String> {
         let app = &mut self.spec.app;
         let scale = self.window.scale_factor();
         let pos = |p: winit::dpi::PhysicalPosition<f64>| {
@@ -189,8 +201,8 @@ impl Surface {
                     return Ok(());
                 }
                 app.tick();
-                let scene = app.scene();
-                self.renderer.render(&scene, size, app.scale())?;
+                app.paint(&mut self.scene);
+                self.renderer.render(&self.scene, size, app.scale())?;
                 #[cfg(feature = "webview")]
                 self.webviews.sync(&self.window, app)?;
                 let caret = app.caret();
@@ -256,32 +268,15 @@ impl Surface {
                 Event::Scroll { position, delta }
             }
             WindowEvent::Touch(t) => {
-                let position = pos(t.location);
-                let button = Button::Primary;
-                match t.phase {
-                    TouchPhase::Started if self.touch.is_none() => {
-                        self.touch = Some(t.id);
-                        Event::PointerDown {
-                            position,
-                            button,
-                            modifiers,
-                        }
-                    }
-                    _ if self.touch != Some(t.id) => return Ok(()),
-                    TouchPhase::Moved => Event::PointerMove(position),
-                    TouchPhase::Ended => {
-                        self.touch = None;
-                        Event::PointerUp {
-                            position,
-                            button,
-                            modifiers,
-                        }
-                    }
-                    _ => {
-                        self.touch = None;
-                        Event::PointerCancel
-                    }
-                }
+                let phase = match t.phase {
+                    TouchPhase::Started => Touch::Start,
+                    TouchPhase::Moved => Touch::Move,
+                    TouchPhase::Ended => Touch::End,
+                    TouchPhase::Cancelled => Touch::Cancel,
+                };
+                app.touch(t.id, phase, pos(t.location));
+                self.after_input();
+                return Ok(());
             }
             WindowEvent::Ime(Ime::Preedit(text, range)) => Event::Preedit {
                 text,
@@ -305,15 +300,17 @@ impl Surface {
                 let down = event.state.is_pressed();
                 let paste =
                     down && (modifiers.meta || modifiers.ctrl) && key.eq_ignore_ascii_case("v");
-                let handled = app.event(Event::Key {
-                    key,
-                    modifiers,
-                    down,
-                    repeat: event.repeat,
-                });
+                let handled = app.event_with_clipboard(
+                    Event::Key {
+                        key,
+                        modifiers,
+                        down,
+                        repeat: event.repeat,
+                    },
+                    |text| clipboard.write(text),
+                );
                 if !handled && paste {
-                    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-                    if let Ok(s) = arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+                    if let Some(s) = clipboard.read() {
                         app.event(Event::Paste(s));
                     }
                 } else if !handled
@@ -337,12 +334,6 @@ impl Surface {
         Ok(())
     }
     fn after_input(&mut self) {
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        if let Some(s) = self.spec.app.take_clipboard()
-            && let Ok(mut clipboard) = arboard::Clipboard::new()
-        {
-            let _ = clipboard.set_text(s);
-        }
         if self.spec.app.needs_frame() {
             self.window.request_redraw()
         }
@@ -404,7 +395,7 @@ impl ApplicationHandler<Message> for Host {
                 }
                 return Ok(());
             }
-            s.input(event)
+            s.input(event, &mut host.clipboard)
         })
     }
     fn user_event(&mut self, events: &ActiveEventLoop, event: Message) {

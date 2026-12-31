@@ -125,6 +125,7 @@ pub(crate) struct Node {
     pub dirty: bool,
     pub redraw: bool,
     pub fragment: bool,
+    pub stack: bool,
     pub hidden: bool,
     pub key: String,
     pub role: Role,
@@ -176,6 +177,7 @@ pub(crate) struct Node {
     pub effective_enabled: bool,
     pub painted_as_field: bool,
     pub interaction: Option<State<Interaction>>,
+    pub geometry: Option<State<Geometry>>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Interaction {
@@ -185,6 +187,7 @@ pub struct Interaction {
 }
 pub(crate) struct Tree {
     pub timeline: crate::animation::Timeline,
+    pub requests: State<Vec<Request>>,
     pub nodes: SlotMap<NodeId, Node>,
     pub root: NodeId,
     pub layout: taffy::TaffyTree<NodeId>,
@@ -195,9 +198,10 @@ pub(crate) struct Tree {
     pub order: Vec<NodeId>,
 }
 impl Tree {
-    pub fn new(scope: ScopeId) -> TreeRef {
+    pub fn new(scope: ScopeId, requests: State<Vec<Request>>) -> TreeRef {
         let mut tree = Tree {
             timeline: Default::default(),
+            requests,
             nodes: SlotMap::with_key(),
             root: NodeId::default(),
             layout: taffy::TaffyTree::new(),
@@ -231,6 +235,7 @@ impl Tree {
             dirty: true,
             redraw: true,
             fragment: false,
+            stack: false,
             hidden: false,
             key: String::new(),
             role: Role::Group,
@@ -282,6 +287,7 @@ impl Tree {
             effective_enabled: true,
             painted_as_field: false,
             interaction: None,
+            geometry: None,
         });
         self.layout.set_node_context(layout, Some(id)).unwrap();
         if let Some(parent) = parent {
@@ -400,14 +406,7 @@ impl Ui<'_> {
         })
     }
     pub fn stack(&mut self, f: impl FnOnce(&mut Ui)) -> View<'_> {
-        let v = self.grid(1, f);
-        let mut tree = v.tree.borrow_mut();
-        for child in tree.nodes[v.id].children.clone() {
-            tree.nodes[child].style.grid_row = taffy::prelude::line(1);
-            tree.nodes[child].style.grid_column = taffy::prelude::line(1);
-        }
-        drop(tree);
-        v
+        self.grid(1, f).modify(|n| n.stack = true)
     }
     pub fn scroll(&mut self, f: impl FnOnce(&mut Ui)) -> View<'_> {
         self.container(f).modify(|n| {
@@ -465,28 +464,50 @@ impl Ui<'_> {
         );
         v
     }
-    pub fn show(&mut self, visible: impl Input<bool>, mut build: impl FnMut(&mut Ui) + 'static) {
+    /// Swap a branch when its key changes. Only the mounted branch owns resources.
+    pub fn switch<K: Clone + PartialEq + 'static>(
+        &mut self,
+        key: impl Into<Read<K>>,
+        build: impl FnMut(&mut Ui, &K) + 'static,
+    ) {
+        self.branch::<K>(key.into(), build)
+    }
+    fn branch<K: PartialEq + 'static>(
+        &mut self,
+        key: impl Input<K>,
+        mut build: impl FnMut(&mut Ui, &K) + 'static,
+    ) {
         let v = self.add().modify(|n| n.fragment = true);
-        let (id, tree, mut branch) = (v.id, v.tree, None);
-        v.rt.structure_input(v.scope, visible, move |rt, show| {
-            if show == branch.is_some() {
+        let (id, tree) = (v.id, v.tree);
+        let mut branch: Option<(K, ScopeId)> = None;
+        v.rt.structure_input(v.scope, key, move |rt, key| {
+            if branch.as_ref().is_some_and(|(old, _)| *old == key) {
                 return;
             }
-            if show {
-                let scope = rt.child(v.scope);
-                branch = Some(scope);
-                build(&mut Ui {
+            if let Some((_, scope)) = branch.take() {
+                let children = std::mem::take(&mut tree.borrow_mut().nodes[id].children);
+                for child in children {
+                    tree.borrow_mut().drop_branch(child)
+                }
+                rt.dispose(scope);
+            }
+            let scope = rt.child(v.scope);
+            build(
+                &mut Ui {
                     rt,
                     tree: tree.clone(),
                     scope,
                     parent: id,
-                });
-            } else if let Some(scope) = branch.take() {
-                let children = std::mem::take(&mut tree.borrow_mut().nodes[id].children);
-                for c in children {
-                    tree.borrow_mut().drop_branch(c)
-                }
-                rt.dispose(scope);
+                },
+                &key,
+            );
+            branch = Some((key, scope));
+        });
+    }
+    pub fn show(&mut self, visible: impl Input<bool>, mut build: impl FnMut(&mut Ui) + 'static) {
+        self.branch::<bool>(visible, move |ui, show| {
+            if *show {
+                build(ui)
             }
         })
     }
@@ -714,7 +735,7 @@ impl View<'_> {
         self.modify(|n| {
             n.clickable = true;
             n.focusable = true;
-            if n.role == Role::Group {
+            if matches!(n.role, Role::Group | Role::Text) {
                 n.role = Role::Button
             }
         })
@@ -779,5 +800,63 @@ impl View<'_> {
     ) -> Self {
         let key = key.into();
         self.on_event(move |cx,event|if matches!(event,Event::Key{key:k,modifiers,down:true,..} if k.eq_ignore_ascii_case(&key)&&*modifiers==mods){f(cx);true}else{false})
+    }
+}
+
+/// Last arranged window-space rectangles and logical scroll offsets.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Geometry {
+    pub bounds: Rect,
+    pub visible: Rect,
+    pub scroll: Point,
+    pub max_scroll: Point,
+}
+
+pub(crate) enum Request {
+    Focus(NodeId),
+    Reveal(NodeId),
+    Scroll(NodeId, Point),
+    Blur(NodeId),
+}
+
+/// A window-local address used from events, effects and inbox callbacks.
+/// Requests to an unmounted element expire, even if its slot has been reused.
+#[derive(Clone, Copy)]
+pub struct Target {
+    id: NodeId,
+    requests: State<Vec<Request>>,
+}
+impl Target {
+    pub fn focus(self, cx: &mut Cx) {
+        self.requests
+            .update(cx, |queue| queue.push(Request::Focus(self.id)))
+    }
+    pub fn blur(self, cx: &mut Cx) {
+        self.requests
+            .update(cx, |queue| queue.push(Request::Blur(self.id)))
+    }
+    pub fn reveal(self, cx: &mut Cx) {
+        self.requests
+            .update(cx, |queue| queue.push(Request::Reveal(self.id)))
+    }
+    pub fn scroll_to(self, cx: &mut Cx, offset: Point) {
+        self.requests
+            .update(cx, |queue| queue.push(Request::Scroll(self.id, offset)))
+    }
+}
+impl View<'_> {
+    pub fn target(&self) -> Target {
+        Target {
+            id: self.id,
+            requests: self.tree.borrow().requests,
+        }
+    }
+    /// Publishes after layout. Avoid feeding the result into its own measurement.
+    pub fn geometry(&mut self) -> Read<Geometry> {
+        let mut t = self.tree.borrow_mut();
+        t.nodes[self.id]
+            .geometry
+            .get_or_insert_with(|| self.rt.state(self.scope, Geometry::default()))
+            .read()
     }
 }

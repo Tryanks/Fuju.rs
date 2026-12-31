@@ -195,3 +195,96 @@ fn a_popup_flips_above_the_anchor_and_scopes_actions_and_tab() {
     assert_eq!(app.focused(), Some(button));
     assert!(!app.action(Save));
 }
+
+#[test]
+fn a_pan_cancels_activation_even_when_release_is_inside_the_same_row() {
+    let taps = Rc::new(Cell::new(0));
+    let mut app = App::new(|ui| {
+        ui.scroll(|ui| {
+            let taps = taps.clone();
+            ui.row(|_| {})
+                .height(400.)
+                .on_activate(move |_| taps.set(taps.get() + 1));
+        })
+        .height(100.)
+        .test_id("list");
+    });
+    for (i, y) in [48., 27.5].into_iter().enumerate() {
+        let id = i as u64;
+        app.touch(id, Touch::Start, Point::new(8., 50.));
+        app.touch(id, Touch::Move, Point::new(8., y));
+        app.touch(id, Touch::End, Point::new(8., y));
+        assert_eq!(taps.get(), 1);
+    }
+    assert_eq!(
+        app.scroll_offset(app.find("list").unwrap()).unwrap().y,
+        22.5
+    );
+}
+
+#[test]
+fn disabled_content_is_still_inside_an_open_popup() {
+    let mut app = App::new(|ui| {
+        let open = ui.state(true);
+        ui.popup(open, None, |ui| {
+            ui.text("Save")
+                .enabled(false)
+                .test_id("disabled")
+                .size(80., 36.);
+        });
+    });
+    app.flush();
+    let id = app.find("disabled").unwrap();
+    let p = app.bounds(id).unwrap().origin() + Point::new(2., 2.);
+    click(&mut app, p);
+    assert!(app.bounds(id).is_some());
+    click(&mut app, Point::new(0., 0.));
+    assert!(app.bounds(id).is_none());
+}
+
+#[test]
+fn a_handler_can_focus_and_reveal_a_field_without_borrowing_the_layout() {
+    let mut app = App::new(|ui| {
+        let mut field = None;
+        let mut scroller = ui
+            .scroll(|ui| {
+                ui.text("heading").height(180.);
+                let draft = ui.state(String::new());
+                field = Some(ui.text_field(draft).height(30.).test_id("input").target());
+            })
+            .height(90.);
+        let offset = scroller.geometry();
+        ui.text(offset.select(|g| format!("Offset {:.0}", g.scroll.y)));
+        ui.text("Edit")
+            .on_activate(move |cx| field.unwrap().focus(cx))
+            .test_id("edit");
+    });
+    app.scene();
+    app.activate(app.find("edit").unwrap());
+    assert_eq!(app.focused(), app.find("input"));
+    assert!(app.semantics().iter().any(|s| s.name == "Offset 120"));
+}
+
+#[test]
+fn stack_aligns_the_new_branch_when_a_switch_changes() {
+    let mut index = None;
+    let mut app = App::new(|ui| {
+        let active = ui.state(0);
+        index = Some(active);
+        ui.stack(|ui| {
+            ui.text("under").test_id("base");
+            ui.switch(active, |ui, key| {
+                ui.text(format!("page {key}")).test_id("page");
+            });
+        });
+    });
+    app.flush();
+    let old = app.find("page").unwrap();
+    app.update(|cx| index.unwrap().set(cx, 1));
+    let page = app.find("page").unwrap();
+    assert_ne!(old, page);
+    assert_eq!(
+        app.bounds(page).unwrap().origin(),
+        app.bounds(app.find("base").unwrap()).unwrap().origin()
+    );
+}

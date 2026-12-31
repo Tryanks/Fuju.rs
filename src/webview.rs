@@ -243,6 +243,13 @@ fn requests(app: &App) -> Vec<Request> {
     let mut tree = app.tree.borrow_mut();
     let tree = &mut *tree;
     let mut result = Vec::new();
+    // Popups are placed last. The native child sits above everything drawn
+    // by the renderer, so restrict it to the topmost popup's subtree.
+    let first = tree
+        .order
+        .iter()
+        .rposition(|id| tree.nodes[*id].overlay.is_some())
+        .unwrap_or(0);
     for (id, n) in tree.nodes.iter_mut() {
         let Some(mount) = n.webview.as_mut() else {
             continue;
@@ -258,7 +265,7 @@ fn requests(app: &App) -> Vec<Request> {
             && n.world.a > 0.
             && n.world.d > 0.
             && b == Bounds::new(n.viewport, app.scale())
-            && tree.order.contains(&id);
+            && tree.order[first..].contains(&id);
         result.push(Request {
             id,
             source: mount.source.clone(),
@@ -359,6 +366,7 @@ impl Page {
             }
         } else {
             self.engine.set_visible(false).map_err(|e| e.to_string())?;
+            let _ = self.engine.focus_parent();
         }
         self.bounds = bounds;
         Ok(())
@@ -539,6 +547,33 @@ mod tests {
         app.resize(Size::new(100., 80.), 2.);
         app.flush();
         assert!(requests(&app)[0].bounds.is_none());
+    }
+
+    #[test]
+    fn a_modal_popup_hides_the_page_behind_it_without_hiding_its_own() {
+        let mut modal = None;
+        let mut app = App::new(|ui| {
+            let open = ui.state(false);
+            modal = Some(open);
+            ui.webview_html("base").grow().test_id("base");
+            ui.popup(open, None, |ui| {
+                ui.webview_html("popup").size(80., 60.).test_id("popup");
+            });
+        });
+        app.flush();
+        let base = app.find("base").unwrap();
+        assert!(requests(&app)[0].bounds.is_some());
+        app.update(|cx| {
+            modal.unwrap().set(cx, true);
+        });
+        let popup = app.find("popup").unwrap();
+        let mounts = requests(&app);
+        assert!(mounts.iter().any(|p| p.id == base && p.bounds.is_none()));
+        assert!(mounts.iter().any(|p| p.id == popup && p.bounds.is_some()));
+        app.update(|cx| {
+            modal.unwrap().set(cx, false);
+        });
+        assert!(requests(&app)[0].bounds.is_some());
     }
 
     #[test]

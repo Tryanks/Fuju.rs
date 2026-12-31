@@ -197,3 +197,90 @@ fn wheel_scrolling_respects_fractional_gaps_and_padding() {
     assert!(app.find("99").is_none());
     assert_eq!(app.scroll_offset(list), Some(Point::ZERO));
 }
+
+#[test]
+fn a_large_overestimate_still_fills_the_viewport_at_either_end() {
+    for follow in [false, true] {
+        let mut source = None;
+        let mut app = App::new(|ui| {
+            let rows = ui.keyed::<usize, ()>();
+            source = Some(rows);
+            ui.list(rows, |ui, key, _| {
+                ui.column(|_| {}).height(1.5).test_id(key.to_string());
+            })
+            .grow()
+            .estimated_row_height(1024.)
+            .overscan(0.)
+            .follow_tail(follow);
+        });
+        app.resize(Size::new(200., 240.), 1.);
+        let rows = source.unwrap();
+        app.update(|cx| {
+            for i in 0..1000 {
+                rows.insert(cx, i, ());
+            }
+        });
+        let first = if follow { 840 } else { 0 };
+        let last = first + 159;
+        let top = app.bounds(app.find(&first.to_string()).unwrap()).unwrap();
+        let bottom = app.bounds(app.find(&last.to_string()).unwrap()).unwrap();
+        assert_eq!(top.y, 0.);
+        assert_eq!(bottom.bottom(), 240.);
+    }
+}
+
+#[test]
+fn following_fractional_rows_does_not_keep_requesting_layout() {
+    let mut source = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<usize, ()>();
+        source = Some(rows);
+        ui.list(rows, |ui, _, _| {
+            ui.column(|_| {}).height(15.01);
+        })
+        .grow()
+        .estimated_row_height(15.01)
+        .gap(0.2)
+        .follow_tail(true);
+    });
+    app.resize(Size::new(210., 153.3), 1.5);
+    let rows = source.unwrap();
+    app.update(|cx| {
+        for i in 0..100 {
+            rows.insert(cx, i, ());
+        }
+    });
+    app.scene();
+    assert!(!app.needs_frame());
+}
+
+#[test]
+fn an_outer_scroll_view_limits_the_materialized_range() {
+    let mut source = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<usize, ()>();
+        source = Some(rows);
+        ui.scroll(|ui| {
+            ui.list(rows, |ui, key, _| {
+                ui.column(|_| {}).height(20.).test_id(key.to_string());
+            })
+            .estimated_row_height(20.)
+            .height(20_000.)
+            .layout(|style| style.flex_shrink = 0.);
+        })
+        .grow()
+        .test_id("outer");
+    });
+    app.resize(Size::new(200., 100.), 1.);
+    let rows = source.unwrap();
+    app.update(|cx| {
+        for i in 0..1000 {
+            rows.insert(cx, i, ());
+        }
+    });
+    assert!(app.find("500").is_none());
+    app.scroll_to(app.find("outer").unwrap(), Point::new(0., 10_000.));
+    app.flush();
+    assert_eq!(app.bounds(app.find("500").unwrap()).unwrap().y, 0.);
+    assert!(app.find("0").is_none());
+}

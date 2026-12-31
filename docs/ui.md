@@ -4,9 +4,25 @@
 
 Pass a function taking `&mut Ui` to the host. Ordinary helper functions execute during construction. The function can borrow other stack data while it constructs children. A stored event handler, binding or row template owns its captures.
 
+For conditional structure, `show` mounts a branch while a boolean input is true. `switch` keeps the current branch until its key changes. For example, a side panel can switch on an optional document ID. A new ID disposes the previous branch and its resources before building the next one.
+
 Use `row`, `column`, `grid` and `stack` for layout. A row arranges children horizontally. A stack overlays direct children in the first grid cell. Use `grow` to take free space, `fill` for the full parent size and `wrap` for wrapping text. A scrolling region needs a bounded height. Use `height` for a fixed viewport or `grow` inside a bounded column. Access the underlying Taffy style with `View::layout`. Layout rounding is disabled. Coordinates, offsets, font sizes and padding are logical pixels.
 
 Call `id()` on the built view to keep a node identifier. It identifies one mounted node in its app. Removing a branch invalidates its identifiers. The host exposes bounds, hit testing, scrolling, focus and semantic information through `App`. Only inspect geometry after a flush. Bounds are window-space axis-aligned rectangles enclosing transformed elements. A clip uses its rectangular window-space enclosure.
+
+A handler can capture a copyable `Target` from a view and request operations without borrowing the tree. The host applies them after layout. Requests to a removed node expire.
+
+```rust
+use fuju::prelude::*;
+
+fn search(ui: &mut Ui) {
+    let query = ui.state(String::new());
+    let field = ui.text_field(query).name("Search").target();
+    ui.text("Focus search").on_activate(move |cx| field.focus(cx));
+}
+```
+
+A target can also request `blur`, `reveal` or `scroll_to`. For a live layout readout call `geometry()` on a mutable view. Its read handle publishes the arranged bounds, visible rectangle, scroll position and maximum offset. It starts with zero geometry. Avoid feeding values back into their own measurement.
 
 ## Input
 
@@ -58,3 +74,11 @@ Reads in `update` register dependencies. Call `inv.layout()` instead of `inv.pai
 ## Headless hosts
 
 Build `App::new`, install a text system, call `resize` and flush. The default `TestFonts` supplies deterministic metrics for tests. Supply the event loop's wake callback with `set_waker`. Deliver input via `event`, background changes via an inbox and synchronous model changes via `update`. When `needs_frame()` is true, call `tick()` and then `paint` or `scene`. In deterministic tests, use `advance(duration)` in place of `tick()`. The scene carries drawing commands and can be inspected without a device. See [the window tests](../tests/window.rs).
+
+## Touch and clipboard
+
+The primary touch starts a press. Movement past six logical pixels in a scrollable region cancels the press and pans the first scrollable ancestor. Lifting the finger after a pan never activates a row. A custom host can drive the same behavior with `App::touch`.
+
+The native host writes selected text before it removes a cut selection. If the system refuses the write, the selection and the undo history remain unchanged. Desktop hosts keep the clipboard connection open across events. On Linux the Wayland data control protocol requires compositor support. X11 is the fallback. Mobile clipboard shortcuts use UIPasteboard or Android ClipboardManager. The host has no built-in mobile touch editing menu.
+
+Custom hosts can use `event_with_clipboard` with a writer returning a success flag. The plain `event` method accepts copied text into the application's local buffer. Retrieve it with `take_clipboard`.

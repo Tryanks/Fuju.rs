@@ -92,7 +92,14 @@ fn upload_paths_draw_and_rebind_arrays_that_grow() {
         if storage && !supports_storage(&adapter) {
             continue;
         }
-        let mut painter = Painter::new(device.clone(), queue.clone(), format, storage).unwrap();
+        let mut painter = Painter::new(
+            device.clone(),
+            queue.clone(),
+            format,
+            storage,
+            Default::default(),
+        )
+        .unwrap();
         for next in [&scene, &scene, &large, &scene] {
             painter.paint(next, size, 1.25, &view).unwrap();
             if std::ptr::eq(next, &large) {

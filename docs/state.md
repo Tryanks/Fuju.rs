@@ -206,5 +206,5 @@ continues unwinding to the host. Outstanding addresses close and further
 flushes do no work. Drop the affected runtime. Rust destructors run but
 application cleanup callbacks are skipped. A custom host that catches a
 panic outside the runtime, such as during painting, must also mark the
-affected runtime failed with `Runtime::mark_failed`. This protection relies
+affected runtime failed with `App::mark_failed` or `Runtime::mark_failed`. This protection relies
 on unwinding. A build configured with `panic = "abort"` exits immediately.

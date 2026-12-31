@@ -8,9 +8,25 @@ repository = "https://github.com/Tryanks/Fuju.rs"
 
 [features]
 default = ["native"]
-native = ["dep:raw-window-handle", "dep:bytemuck", "dep:cc", "dep:winit", "dep:arboard", "dep:wgpu","dep:windows","dep:windows-core","dep:pollster","dep:image","dep:ndk-sys","dep:accesskit","dep:accesskit_winit"]
-webview = ["native","dep:wry","dep:gtk","dep:serde_json"]
-remote-web = ["dep:tungstenite","dep:mio","dep:getrandom","dep:serde_json","dep:cosmic-text"]
+native = [
+    "dep:raw-window-handle",
+    "dep:bytemuck",
+    "dep:cc",
+    "dep:winit",
+    "dep:arboard",
+    "dep:wgpu",
+    "dep:windows",
+    "dep:windows-core",
+    "dep:pollster",
+    "dep:image",
+    "dep:ndk-sys",
+    "dep:jni",
+    "dep:ndk-context",
+    "dep:accesskit",
+    "dep:accesskit_winit",
+]
+webview = ["native", "dep:wry", "dep:gtk", "dep:serde_json"]
+remote-web = ["dep:tungstenite", "dep:mio", "dep:getrandom", "dep:serde_json", "dep:cosmic-text"]
 svg = ["dep:resvg"]
 
 [dependencies]
@@ -20,44 +36,59 @@ unicode-segmentation = "1.13"
 unicode-linebreak = "0.1"
 tiny-skia = "0.12"
 resvg = { version = "0.50", optional = true, default-features = false }
-tungstenite = {version="0.30", optional=true}
-getrandom = {version="0.4", optional=true}
-mio = {version="1.2", features=["os-poll","net"], optional=true}
-serde_json = {version="1", optional=true}
-raw-window-handle = {version="0.6", optional=true}
-bytemuck = {version="1.25", features=["derive"], optional=true}
-winit = {version="0.30", features=["android-native-activity"],optional=true}
-accesskit = {version="0.24",optional=true}
-accesskit_winit = {version="0.32",optional=true}
+tungstenite = { version = "0.30", optional = true }
+getrandom = { version = "0.4", optional = true }
+mio = { version = "1.2", features = ["os-poll", "net"], optional = true }
+serde_json = { version = "1", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+bytemuck = { version = "1.25", features = ["derive"], optional = true }
+winit = { version = "0.30", features = ["android-native-activity"], optional = true }
+accesskit = { version = "0.24", optional = true }
+accesskit_winit = { version = "0.32", optional = true }
 
-[target.'cfg(not(any(target_os="ios", target_os="android")))'.dependencies]
-arboard = { version="3", optional=true, default-features=false }
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+arboard = { version = "3", optional = true, default-features = false, features = ["wayland-data-control"] }
 
-[target.'cfg(not(any(target_os="linux",target_os="android")))'.dependencies]
-cosmic-text = {version="0.19", optional=true}
+[target.'cfg(not(any(target_os = "linux", target_os = "android")))'.dependencies]
+cosmic-text = { version = "0.19", optional = true }
 
-[target.'cfg(target_os="linux")'.dependencies]
-image = {version="0.25", default-features=false, features=["png","jpeg","gif","webp"], optional=true}
-gtk = {version="0.18",optional=true}
+[target.'cfg(target_os = "linux")'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
+gtk = { version = "0.18", optional = true }
 
-[target.'cfg(target_os="android")'.dependencies]
-ndk-sys = {version="0.6",optional=true,features=["bitmap"]}
-image = {version="0.25", default-features=false, optional=true}
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-context = { version = "0.1", optional = true }
+jni = { version = "0.21", optional = true }
+ndk-sys = { version = "0.6", optional = true, features = ["bitmap"] }
+image = { version = "0.25", default-features = false, optional = true }
 
-[target.'cfg(any(target_os="linux",target_os="android"))'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 cosmic-text = "0.19"
-wgpu = {version="30", default-features=false, features=["std","vulkan","gles","wgsl"], optional=true}
-pollster = {version="0.4", optional=true}
+wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "gles", "wgsl"], optional = true }
+pollster = { version = "0.4", optional = true }
 
-[target.'cfg(target_os="windows")'.dependencies]
-windows-core = {version="0.62", optional=true}
-windows = {version="0.62", features=["Win32_Foundation","Win32_Graphics_Direct3D","Win32_Graphics_Direct3D11","Win32_Graphics_Direct3D_Fxc","Win32_Graphics_Dxgi","Win32_Graphics_Dxgi_Common","Win32_Graphics_DirectWrite","Win32_Graphics_Gdi","Win32_Graphics_Imaging","Win32_System_Com","Win32_System_Com_StructuredStorage","Win32_System_Variant"], optional=true}
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-core = { version = "0.62", optional = true }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+], optional = true }
 
-[target.'cfg(any(target_os="macos",target_os="windows",target_os="ios",target_os="android",target_os="linux"))'.dependencies]
-wry = {version="0.57", optional=true}
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "ios", target_os = "android", target_os = "linux"))'.dependencies]
+wry = { version = "0.57", optional = true }
 
 [build-dependencies]
-cc = {version="1",optional=true}
+cc = { version = "1", optional = true }
 
 [[example]]
 name = "desktop"

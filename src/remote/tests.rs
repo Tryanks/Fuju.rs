@@ -27,8 +27,14 @@ fn receive(ws: &mut WebSocket<TcpStream>, tag: u8) -> Vec<u8> {
 
 #[test]
 fn browser_handshake_first_frame_and_reset_after_refusal() {
-    let server = Server::start("127.0.0.1:0", "<Rust>", |ui| {
-        ui.text("Hello");
+    let (send, receive_addr) = std::sync::mpsc::channel();
+    let server = Server::start("127.0.0.1:0", "<Rust>", move |ui| {
+        let label = ui.state(String::from("Hello"));
+        ui.text(label);
+        let address = ui.inbox(move |cx, value| {
+            label.set(cx, value);
+        });
+        send.send(address).unwrap();
     })
     .unwrap();
     let (origin, query) = server.url().split_once("/?").unwrap();
@@ -68,8 +74,16 @@ fn browser_handshake_first_frame_and_reset_after_refusal() {
     receive(&mut ws, 34);
     ws.send(Message::binary(vec![3, 1, 0, 0, 0])).unwrap();
     receive(&mut ws, 4);
-    ws.send(Message::binary(tick)).unwrap();
+    ws.send(Message::binary(tick.clone())).unwrap();
     assert_eq!(receive(&mut ws, 5)[16], 1);
+    // A background sender wakes a sleeping page even when no input is due.
+    let address = receive_addr.recv_timeout(Duration::from_secs(2)).unwrap();
+    address.send(String::from("World")).unwrap();
+    receive(&mut ws, 4);
+    ws.send(Message::binary(tick)).unwrap();
+    let frame = receive(&mut ws, 5);
+    let text: Vec<_> = "World".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert!(frame.windows(text.len()).any(|s| s == text));
 }
 
 fn paint(dom: &mut Dom, items: &[Draw]) -> Vec<Vec<u8>> {

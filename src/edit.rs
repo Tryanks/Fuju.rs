@@ -18,6 +18,12 @@ pub struct Editor {
     pub(crate) composition: Option<(String, usize)>,
     pub(crate) offset: Point,
 }
+
+#[derive(Copy, Clone)]
+pub(crate) enum Transfer {
+    Copy,
+    Cut,
+}
 fn floor(text: &str, n: usize) -> usize {
     text.floor_char_boundary(n.min(text.len()))
 }
@@ -147,6 +153,24 @@ impl Editor {
         layout: &TextLayout,
         clipboard: &mut Option<String>,
     ) -> bool {
+        let mut transfer = None;
+        let handled = self.handle_deferred(event, layout, &mut transfer);
+        if let Some(op) = transfer {
+            *clipboard = Some(self.selected().to_owned());
+            if matches!(op, Transfer::Cut) {
+                self.replace("");
+            }
+        }
+        handled
+    }
+    // A host may need to leave the editor borrow to write to the system
+    // clipboard. The caller owns the deletion once the write succeeds.
+    pub(crate) fn handle_deferred(
+        &mut self,
+        event: &Event,
+        layout: &TextLayout,
+        transfer: &mut Option<Transfer>,
+    ) -> bool {
         match event {
             Event::Preedit { text, selection } => {
                 let pos = selection
@@ -169,10 +193,11 @@ impl Editor {
                 if self.selection().is_empty() {
                     return false;
                 }
-                *clipboard = Some(self.selected().to_owned());
-                if matches!(event, Event::Cut) {
-                    self.replace("")
-                }
+                *transfer = Some(if matches!(event, Event::Cut) {
+                    Transfer::Cut
+                } else {
+                    Transfer::Copy
+                });
             }
             Event::PointerDown {
                 position,
@@ -200,8 +225,12 @@ impl Editor {
                 let selection = self.selection();
                 match key.as_str() {
                     "a" | "A" if primary => self.select(0, self.text().len()),
-                    "c" | "C" if primary => return self.handle(&Event::Copy, layout, clipboard),
-                    "x" | "X" if primary => return self.handle(&Event::Cut, layout, clipboard),
+                    "c" | "C" if primary => {
+                        return self.handle_deferred(&Event::Copy, layout, transfer);
+                    }
+                    "x" | "X" if primary => {
+                        return self.handle_deferred(&Event::Cut, layout, transfer);
+                    }
                     "z" | "Z" if primary => {
                         if m.shift {
                             self.redo()

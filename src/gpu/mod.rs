@@ -24,12 +24,20 @@ const TEXEL_SHADER: &str = concat!(include_str!("scene.wgsl"), include_str!("tex
 pub struct Renderer {
     window: Arc<Window>,
     state: Option<State>,
+    fonts: crate::PortableFonts,
 }
 
 impl Renderer {
     pub fn new(window: Arc<Window>) -> Result<Self, String> {
-        let state = Some(State::open(&window)?);
-        Ok(Self { window, state })
+        Self::with_fonts(window, crate::PortableFonts::default())
+    }
+    pub fn with_fonts(window: Arc<Window>, fonts: crate::PortableFonts) -> Result<Self, String> {
+        let state = Some(State::open(&window, fonts.clone())?);
+        Ok(Self {
+            window,
+            state,
+            fonts,
+        })
     }
 
     /// Render in logical pixels. A detached, minimized or occluded window can
@@ -54,7 +62,7 @@ impl Renderer {
                 .is_none_or(|s| s.lost.load(Ordering::Acquire))
             {
                 self.state = None;
-                self.state = Some(State::open(&self.window)?);
+                self.state = Some(State::open(&self.window, self.fonts.clone())?);
             }
             let state = self.state.as_mut().unwrap();
             if !state.configured || state.config.width != w || state.config.height != h {
@@ -140,7 +148,7 @@ fn required_limits(adapter: &Adapter, storage: bool) -> Limits {
 }
 
 impl State {
-    fn open(window: &Arc<Window>) -> Result<Self, String> {
+    fn open(window: &Arc<Window>, fonts: crate::PortableFonts) -> Result<Self, String> {
         let desc = InstanceDescriptor::new_with_display_handle(Box::new(window.clone()));
         let instance = Instance::new(desc);
         let surface = instance
@@ -190,7 +198,7 @@ impl State {
                 w.request_redraw()
             }
         });
-        let painter = Painter::new(device, queue, format, storage)?;
+        let painter = Painter::new(device, queue, format, storage, fonts)?;
         Ok(Self {
             surface,
             config,
@@ -218,6 +226,7 @@ impl Painter {
         queue: Queue,
         format: TextureFormat,
         storage: bool,
+        fonts: crate::PortableFonts,
     ) -> Result<Self, String> {
         let scope = device.push_error_scope(ErrorFilter::Validation);
         let shader = device.create_shader_module(ShaderModuleDescriptor {
@@ -248,7 +257,7 @@ impl Painter {
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(e.to_string());
         }
-        let textures = Textures::new(&device);
+        let textures = Textures::new(&device, fonts);
         Ok(Self {
             device,
             queue,

@@ -101,3 +101,12 @@ pub struct Field {
     pub font: Font,
     pub color: Color,
 }
+
+/// Phases of a contact on a touch surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Touch {
+    Start,
+    Move,
+    End,
+    Cancel,
+}

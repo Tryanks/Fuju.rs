@@ -619,3 +619,9 @@ impl Runtime {
         self.flushing = false;
     }
 }
+
+impl<T> From<State<T>> for Read<T> {
+    fn from(value: State<T>) -> Self {
+        value.0
+    }
+}

@@ -74,8 +74,8 @@ returns the error from `native::run`.
 The child view sits above the GPU surface. Its edges follow the transformed
 bounds and round to the nearest device pixel. Hidden, disabled, rotated,
 flipped, translucent or partially clipped pages stay hidden. Native
-children have rectangular bounds. Hide the page explicitly while a popup
-or other content needs to cover it.
+children have rectangular bounds. Opening a Fuju popup hides pages outside
+that popup. Hide the page explicitly while custom overlays cover it.
 
 | Platform | Child view |
 | --- | --- |

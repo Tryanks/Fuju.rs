@@ -44,7 +44,7 @@ pub(super) struct Textures {
 }
 
 impl Textures {
-    pub fn new(device: &Device) -> Self {
+    pub fn new(device: &Device, fonts: PortableFonts) -> Self {
         let sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("Fuju image filtering"),
             min_filter: FilterMode::Linear,
@@ -53,7 +53,7 @@ impl Textures {
         });
         Self {
             sampler,
-            fonts: PortableFonts::default(),
+            fonts,
             items: HashMap::new(),
             paths: HashMap::new(),
             groups: vec![],

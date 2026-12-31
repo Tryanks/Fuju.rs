@@ -1,0 +1,90 @@
+# A browser page served by Rust
+
+Build the [Field notes example](../examples/browser.rs) on the machine that
+runs the application.
+
+```sh
+cargo run --no-default-features --features remote-web --example browser
+```
+
+Open the printed URL, including its query string. Add a note with Enter, check
+it off, then open the URL in another tab. The second tab starts with its own
+copy of the initial notes. Both pages use the [same UI function](../examples/shared/mod.rs)
+as the desktop example. The browser loads HTML and JavaScript from the
+executable. The process needs neither a graphics device nor a display server.
+There is no WebAssembly build.
+
+## Hosting a page
+
+```rust
+use fuju::remote::Server;
+
+fn main() -> std::io::Result<()> {
+    let server = Server::start("127.0.0.1:0", "Draft", |ui| {
+        let draft = ui.state(String::new());
+        ui.text_field(draft).name("Draft").size(300., 36.);
+        ui.text(draft);
+    })?;
+    println!("{}", server.url());
+    loop {
+        std::thread::park();
+    }
+}
+```
+
+Keep the server handle alive. Dropping it closes the listener and connected
+sockets. Each socket has a UI thread. The build callback runs once on that
+thread and must be `Send + Sync`. Create UI state inside the callback. To
+share application data across tabs, keep it in the application and deliver
+updates to each page through its own `ui.inbox`. Reloading or reconnecting
+creates a new UI. A UI thread blocked by application code stalls its page.
+
+The host accepts an explicit IP address. Port zero chooses a free port.
+The server URL contains a new access token on each start. HTTP and WebSocket
+requests must use the advertised host and token. The WebSocket handshake
+also checks the page origin. Keep the URL private. This is a plain HTTP host
+for local use or a trusted network, with a limit of 32 simultaneous
+connections including pending HTTP requests. It provides no TLS, accounts
+or per-user authorization.
+
+## What runs where
+
+- Rust performs layout in logical pixels, including line breaking, hit
+  testing and scrolling. `PortableFonts` uses the server's installed fonts.
+  Install fonts with the required language coverage on the server. The page
+  uses its own fonts to draw text spans with server-supplied widths. Fonts
+  are not transferred. Fallback, glyph shapes and wrapping inside native
+  fields can differ between machines.
+- A [paint target](../src/remote/frame.rs) sends rectangles, borders, shadows,
+  text, images, paths, clipping, opacity and affine transforms in paint order.
+  Paths become SVG. Images arrive as premultiplied RGBA bitmaps. Applications
+  can supply decoded pixels with `Image::rgba`.
+- The browser schedules frames with `requestAnimationFrame`. A hidden tab can
+  suspend that clock. A stable frame can retain the whole scene. On a partial
+  update, the client keeps unchanged elements in place. A refused frame
+  triggers a full repaint. A page needs a live connection for interaction.
+- The page sends pointer, wheel, focus and key events. Buttons and other
+  interactive elements have an accessibility mirror with focus and activation
+  actions. The server handles scrolling, so a long round trip affects it.
+- Standard text fields use native HTML inputs and text areas. The browser
+  handles editing, selection, clipboard operations and IME composition
+  locally. A composition updates the bound value on commit. The protocol
+  tracks edits during a server rewrite, such as clearing a field on Enter,
+  and replays edits the application has not yet seen. Server offsets are
+  UTF-8 bytes. Wire offsets are UTF-16 code units.
+- An editor element that reports a caret can use hidden browser input for
+  text and composition. Text clipboard access outside native fields depends
+  on browser permissions and the initiating gesture.
+
+## Protocol scope
+
+The [bundled client](../src/remote/client/) comes from
+[Tryanks/Fuju.Web at 06b1ccf](https://github.com/Tryanks/Fuju.Web/tree/06b1ccf7dcd7869c03a88116f372c5fd203af2e1).
+The Rust host implements the subset of protocol version 4 described here.
+It serves a single window surface per page. In-tree overlays use that same
+surface. Native fields are placed in axis-aligned window rectangles. The
+host does not provide separate popup surfaces, browser file services, file
+drops, fullscreen requests, embedded WebViews or font downloads.
+
+The transport test uses a loopback socket. Run the remote tests with
+`cargo test --no-default-features --features remote-web --lib remote::`.
