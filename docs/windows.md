@@ -38,6 +38,18 @@ subtracts the larger inset on each edge. A host can supply new values
 with `App::update_window` and `App::set_language`. Reduced motion makes
 `ui.animate` finish immediately, including a transition already running.
 
+The native host follows system language and appearance. Apple platforms
+and Windows send accessibility setting changes. Linux subscribes to
+the desktop settings portal when available. It reads the language from
+`LC_ALL`, `LC_MESSAGES` or `LANG`. Android follows configuration and
+animator settings on activation and surface changes. NativeActivity
+reports the usable content rectangle as one set of insets, including
+any keyboard obstruction reported by the system. An Android shell that
+knows the keyboard separately can set `keyboard` as well. UIKit reports
+the docked keyboard independently from the safe area on iOS 15 and later.
+A host that needs additional platform settings can publish them through
+its own state and inbox.
+
 ## Close and confirm
 
 `ui.on_close_requested` registers a guard with the current mount scope.

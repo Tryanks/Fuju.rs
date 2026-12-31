@@ -1306,9 +1306,11 @@ dependencies = [
  "accesskit",
  "accesskit_winit",
  "arboard",
+ "async-channel",
  "bytemuck",
  "cc",
  "cosmic-text",
+ "futures-lite",
  "getrandom",
  "gtk",
  "image",
@@ -1332,6 +1334,7 @@ dependencies = [
  "windows-core",
  "winit",
  "wry",
+ "zbus",
 ]
 
 [[package]]

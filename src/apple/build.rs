@@ -2,7 +2,11 @@
 pub fn build() {
     println!("cargo:rerun-if-changed=src/apple");
     cc::Build::new()
-        .files(["src/apple/platform.m", "src/apple/metal.m"])
+        .files([
+            "src/apple/platform.m",
+            "src/apple/environment.m",
+            "src/apple/metal.m",
+        ])
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("fuju_apple");

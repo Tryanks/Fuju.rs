@@ -203,6 +203,8 @@ impl Host {
                 let surface = Surface::open(events, self.proxy.clone(), spec)?;
                 let index = self.windows.len();
                 self.windows.push(surface);
+                #[cfg(target_os = "linux")]
+                self.portal.current.apply(&mut self.windows[index]);
                 self.notify(events, index, NativeEvent::Opened);
                 self.windows[index].spec.app.flush();
             }

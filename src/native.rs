@@ -12,6 +12,9 @@ use winit::{
     keyboard::Key,
     window::{Window, WindowId},
 };
+#[cfg(target_os = "android")]
+mod android;
+mod environment;
 mod images;
 pub use images::decode_image;
 mod accessibility;
@@ -98,6 +101,10 @@ enum Message {
     Quit,
     Run(WindowId, std::sync::Weak<()>, host::Posted),
     Wake(WindowId),
+    #[cfg(any(target_vendor = "apple", target_os = "windows"))]
+    Environment(WindowId),
+    #[cfg(target_os = "linux")]
+    Preferences(environment::Desktop),
     Access(Access),
 }
 impl From<Access> for HostEvent {
@@ -108,6 +115,8 @@ impl From<Access> for HostEvent {
 struct Host {
     proxy: EventLoopProxy<HostEvent>,
     clipboard: Clipboard,
+    #[cfg(target_os = "linux")]
+    portal: environment::Portal,
     windows: Vec<Surface>,
     pending: std::collections::VecDeque<WindowSpec>,
     active: bool,
@@ -115,6 +124,8 @@ struct Host {
 }
 struct Surface {
     live: Arc<()>,
+    #[cfg(target_vendor = "apple")]
+    _settings: environment::Observer,
     #[cfg(feature = "webview")]
     webviews: webview::WebViews,
     renderer: Renderer,
@@ -138,6 +149,8 @@ pub fn launch(events: EventLoop<HostEvent>, windows: Vec<WindowSpec>) -> Result<
     let mut host = Host {
         proxy: events.create_proxy(),
         clipboard: Clipboard::default(),
+        #[cfg(target_os = "linux")]
+        portal: environment::Portal::new(events.create_proxy()),
         windows: vec![],
         pending: windows.into(),
         active: false,
@@ -164,6 +177,10 @@ impl Surface {
         let window = Arc::new(events.create_window(attrs).map_err(|e| e.to_string())?);
         let adapter = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
         let id = window.id();
+        #[cfg(target_os = "windows")]
+        environment::observe(&window, proxy.clone());
+        #[cfg(target_vendor = "apple")]
+        let observer = environment::Observer::new(id, proxy.clone());
         spec.app.set_waker(move || {
             let _ = proxy.send_event(HostEvent(Message::Wake(id)));
         });
@@ -179,6 +196,8 @@ impl Surface {
         let visible = spec.attributes.visible;
         let mut surface = Self {
             live: Arc::new(()),
+            #[cfg(target_vendor = "apple")]
+            _settings: observer,
             #[cfg(feature = "webview")]
             webviews: Default::default(),
             window,
@@ -195,6 +214,7 @@ impl Surface {
         };
         surface.update_window();
         surface.window.set_visible(visible);
+        surface.preferences();
         surface.spec.app.update_window(|info| {
             info.suspended = false;
             info.focused = surface.window.has_focus();
@@ -217,6 +237,8 @@ impl Surface {
         let event = match event {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.update_window();
+                #[cfg(any(target_vendor = "apple", target_os = "android"))]
+                self.preferences();
                 self.window.request_redraw();
                 return Ok(());
             }
@@ -498,6 +520,7 @@ impl ApplicationHandler<HostEvent> for Host {
                     let s = &mut host.windows[i];
                     s.spec.app.update_window(|info| info.suspended = false);
                     s.update_window();
+                    s.preferences();
                     s.window.request_redraw();
                     host.notify(events, i, NativeEvent::Resumed);
                 }
@@ -543,6 +566,12 @@ impl ApplicationHandler<HostEvent> for Host {
             };
             let s = &mut host.windows[i];
             s.adapter.process_event(&s.window, &event);
+            if matches!(
+                event,
+                WindowEvent::Focused(true) | WindowEvent::ThemeChanged(_)
+            ) {
+                s.preferences();
+            }
             let handled = host.notify(events, i, NativeEvent::Window(&event));
             let s = &mut host.windows[i];
             if matches!(event, WindowEvent::CloseRequested | WindowEvent::Destroyed) {
@@ -564,7 +593,18 @@ impl ApplicationHandler<HostEvent> for Host {
                         | WindowEvent::ModifiersChanged(_)
                 )
             {
+                #[cfg(target_os = "linux")]
+                let changed = matches!(
+                    event,
+                    WindowEvent::Resized(_)
+                        | WindowEvent::ScaleFactorChanged { .. }
+                        | WindowEvent::ThemeChanged(_)
+                );
                 s.input(event, &mut host.clipboard)?;
+                #[cfg(target_os = "linux")]
+                if changed {
+                    host.portal.current.apply(s);
+                }
                 if redraw && s.spec.app.size().width > 0. && s.spec.app.size().height > 0. {
                     host.notify(events, i, NativeEvent::Presented);
                 }
@@ -587,6 +627,23 @@ impl ApplicationHandler<HostEvent> for Host {
                         }) {
                             work(&mut host.context(events, i));
                             host.windows[i].spec.app.flush();
+                        }
+                        return Ok(());
+                    }
+                    #[cfg(any(target_vendor = "apple", target_os = "windows"))]
+                    Message::Environment(id) => {
+                        if let Some(s) = host.windows.iter_mut().find(|s| s.window.id() == id) {
+                            s.preferences();
+                            s.spec.app.flush();
+                        }
+                        return Ok(());
+                    }
+                    #[cfg(target_os = "linux")]
+                    Message::Preferences(desktop) => {
+                        host.portal.current = desktop;
+                        for s in &mut host.windows {
+                            desktop.apply(s);
+                            s.spec.app.flush();
                         }
                         return Ok(());
                     }
@@ -617,6 +674,8 @@ impl ApplicationHandler<HostEvent> for Host {
             }
             let mut deadline = None;
             for surface in &mut host.windows {
+                #[cfg(target_os = "android")]
+                environment::content_area(&mut surface.spec.app, &surface.window);
                 let size = surface.spec.app.size();
                 if size.width <= 0. || size.height <= 0. {
                     continue;

@@ -22,6 +22,9 @@ native = [
     "dep:ndk-sys",
     "dep:jni",
     "dep:ndk-context",
+    "dep:zbus",
+    "dep:futures-lite",
+    "dep:async-channel",
     "dep:accesskit",
     "dep:accesskit_winit",
 ]
@@ -56,6 +59,9 @@ cosmic-text = { version = "0.19", optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 gtk = { version = "0.18", optional = true }
+zbus = { version = "5", optional = true, default-features = false, features = ["async-io"] }
+futures-lite = { version = "2", optional = true }
+async-channel = { version = "2", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 ndk-context = { version = "0.1", optional = true }
@@ -72,6 +78,10 @@ pollster = { version = "0.4", optional = true }
 windows-core = { version = "0.62", optional = true }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_UI_Shell",
+    "Win32_UI_Accessibility",
+    "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Direct3D_Fxc",
