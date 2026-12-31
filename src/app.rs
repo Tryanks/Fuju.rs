@@ -162,7 +162,10 @@ impl App {
     fn publish_geometry(&mut self) -> bool {
         let t = self.tree.borrow();
         let mut changed = false;
-        for n in t.nodes.values() {
+        for (id, n) in &t.nodes {
+            if n.list.is_some() {
+                changed |= t.publish_list(&mut self.rt, id);
+            }
             if let Some(signal) = n.geometry {
                 let geometry = if n.layout.visible {
                     Geometry {

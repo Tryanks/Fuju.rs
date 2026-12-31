@@ -1,4 +1,5 @@
 //! Keyed children and a vertical list with measured row heights.
+use super::list_control::{Jump, ListControl};
 use super::*;
 use std::collections::HashMap;
 use taffy::util::ResolveOrZero;
@@ -189,6 +190,7 @@ impl Ui<'_> {
             trailing,
             rows: HashMap::new(),
             heights: Heights::default(),
+            jump: None,
             anchor: None,
             previous: None,
             changed: true,
@@ -205,8 +207,9 @@ impl Ui<'_> {
                     overscan: 112.,
                     follow: false,
                 },
-                refresh: Box::new(move |rt, tree, id, opts| {
-                    window.borrow_mut().refresh(rt, tree, id, opts)
+                control: Default::default(),
+                refresh: Box::new(move |rt, tree, id, opts, control| {
+                    window.borrow_mut().refresh(rt, tree, id, opts, control)
                 }),
             })
         })
@@ -220,10 +223,12 @@ struct Options {
     follow: bool,
 }
 
-type Refresh = Box<dyn FnMut(&mut Runtime, &TreeRef, NodeId, Options) -> bool>;
+type Refresh =
+    Box<dyn FnMut(&mut Runtime, &TreeRef, NodeId, &mut Options, &mut ListControl) -> bool>;
 
 pub(crate) struct ListState {
     options: Options,
+    pub(super) control: ListControl,
     refresh: Refresh,
 }
 
@@ -270,7 +275,7 @@ pub(crate) fn refresh_lists(rt: &mut Runtime, tree: &TreeRef) -> bool {
             }
         };
         // No tree borrow can span user code, including row disposal.
-        changed |= (state.refresh)(rt, tree, id, state.options);
+        changed |= (state.refresh)(rt, tree, id, &mut state.options, &mut state.control);
         if let Some(n) = tree.borrow_mut().nodes.get_mut(id) {
             n.list = Some(state)
         }
@@ -399,6 +404,7 @@ struct Window<K, T, F> {
     trailing: NodeId,
     rows: HashMap<K, Row<T>>,
     heights: Heights,
+    jump: Option<Jump>,
     anchor: Option<Anchor>,
     previous: Option<Position>,
     changed: bool,
@@ -484,7 +490,60 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         }
     }
 
-    fn refresh(&mut self, rt: &mut Runtime, tree: &TreeRef, parent: NodeId, opts: Options) -> bool {
+    fn refresh(
+        &mut self,
+        rt: &mut Runtime,
+        tree: &TreeRef,
+        parent: NodeId,
+        opts: &mut Options,
+        control: &mut ListControl,
+    ) -> bool {
+        let count = self.heights.rows.len();
+        let mut force_end = false;
+        let mut remeasure = false;
+        for req in control.requests.drain(..) {
+            match req {
+                ListRequest::Row(index, align) if index < count => {
+                    self.jump = Some(Jump {
+                        position: ListPosition { index, offset: 0. },
+                        align,
+                    });
+                    force_end = false;
+                }
+                ListRequest::Position(position)
+                    if position.index < count && position.offset.is_finite() =>
+                {
+                    self.jump = Some(Jump {
+                        position,
+                        align: ListAlign::Start,
+                    });
+                    force_end = false;
+                }
+                ListRequest::Follow(follow) => {
+                    opts.follow = follow;
+                    force_end = follow;
+                    if follow {
+                        self.jump = None
+                    }
+                }
+                ListRequest::Remeasure(range) if range.start < count && !range.is_empty() => {
+                    self.heights.rows[range.start..range.end.min(count)].fill(None);
+                    self.heights.sums.clear();
+                    for row in self.rows.values().filter(|row| range.contains(&row.index)) {
+                        invalidate(&mut tree.borrow_mut(), row.id);
+                        remeasure = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if remeasure {
+            if force_end {
+                control.requests.push(ListRequest::Follow(true))
+            }
+            return true;
+        }
+        self.jump = self.jump.filter(|j| j.position.index < count);
         let t = tree.borrow();
         let node = &t.nodes[parent];
         let clipped = node.world.inverse().map_or(Rect::default(), |inverse| {
@@ -503,19 +562,20 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             .resolve_or_zero(Some(node.content_size.height), |_, _| 0.)
             .max(0.);
         let current = node.scroll.y;
-        let count = self.heights.rows.len();
         // A scroll reported by the host takes precedence over the anchor.
         // A clamp caused by the last row shrinking is not a user scroll.
         let moved = self
             .previous
             .as_ref()
             .is_some_and(|p| current != p.scroll.min(node.scroll_max.y));
-        let keep_end = opts.follow
-            && if moved {
-                current >= node.scroll_max.y
-            } else {
-                self.previous.as_ref().is_none_or(|p| p.at_end)
-            };
+        let keep_end = self.jump.is_none()
+            && opts.follow
+            && (force_end
+                || if moved {
+                    current >= node.scroll_max.y
+                } else {
+                    self.previous.as_ref().is_none_or(|p| p.at_end)
+                });
         if moved && !self.changed && count > 0 {
             let index = self.heights.index(current - pad);
             self.anchor = Some(Anchor {
@@ -530,7 +590,17 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                 .measured(row.index, t.nodes[row.id].local_size.height);
         }
         let max = (self.heights.span(0, count) - node.content_size.height).max(0.);
-        let desired = if keep_end {
+        let desired = if let Some(jump) = self.jump {
+            let i = jump.position.index;
+            let start = self.heights.top(i);
+            let end = start + self.heights.span(i, i + 1) - node.content_size.height;
+            match jump.align {
+                ListAlign::Start => start + jump.position.offset,
+                ListAlign::Center => (start + end) * 0.5,
+                ListAlign::End => end,
+                ListAlign::Nearest => current.clamp(start.min(end), start.max(end)),
+            }
+        } else if keep_end {
             max
         } else if let Some(a) = self.anchor
             && a.index < count
@@ -620,6 +690,16 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             scroll,
             at_end: scroll >= max,
         });
+        control.first = start;
+        control.count = count;
+        control.top = self.anchor.map(|a| ListPosition {
+            index: a.index,
+            offset: a.offset,
+        });
+        control.following = opts.follow && scroll >= max;
+        if !changed {
+            self.jump = None;
+        }
         if current != scroll {
             t.nodes[parent].scroll.y = scroll;
             t.changed = true;
@@ -639,4 +719,11 @@ fn spacer(t: &mut Tree, id: NodeId, height: f32, hidden: bool) -> bool {
     n.style.size.height = length(height);
     t.change(id, true);
     true
+}
+
+fn invalidate(tree: &mut Tree, id: NodeId) {
+    tree.change(id, true);
+    for index in 0..tree.nodes[id].children.len() {
+        invalidate(tree, tree.nodes[id].children[index])
+    }
 }

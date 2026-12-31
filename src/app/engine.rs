@@ -12,7 +12,7 @@ pub(crate) struct LayoutNode {
     pub(super) style: Style,
     pub(super) result: Layout,
     pub(super) cache: taffy::Cache,
-    pub(super) visible: bool,
+    pub(crate) visible: bool,
     placed_by_parent: bool,
     pub(crate) placed: Option<Vec<(NodeId, Option<Rect>)>>,
     grid: Option<taffy::DetailedLayoutInfo>,

@@ -217,6 +217,11 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
     pub fn key_at(self, rx: &Rx, index: usize) -> Option<K> {
         self.0.with(rx, |map| map.order.get(index).cloned())
     }
+    /// Find an entry in the current order. Subscribes to order changes.
+    pub fn index_of(self, rx: &Rx, key: &K) -> Option<usize> {
+        self.0
+            .with(rx, |map| map.order.iter().position(|k| k == key))
+    }
     pub fn len(self, rx: &Rx) -> usize {
         self.0.with(rx, |map| map.order.len())
     }
@@ -298,6 +303,88 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
         state
     }
 
+    /// Apply a full snapshot in iteration order. Existing keys keep their
+    /// identity and equal values keep their subscribers asleep.
+    pub fn reconcile(self, tx: &mut Tx<'_>, rows: impl IntoIterator<Item = (K, V)>)
+    where
+        V: PartialEq,
+    {
+        self.reconcile_by(tx, rows, PartialEq::eq)
+    }
+
+    /// Like [Self::reconcile], with an application-defined equality test.
+    pub fn reconcile_by(
+        self,
+        tx: &mut Tx<'_>,
+        rows: impl IntoIterator<Item = (K, V)>,
+        equal: impl Fn(&V, &V) -> bool,
+    ) {
+        let rows: Vec<_> = rows.into_iter().collect();
+        let mut unique = std::collections::HashSet::with_capacity(rows.len());
+        assert!(
+            rows.iter().all(|(k, _)| unique.insert(k)),
+            "duplicate key in snapshot"
+        );
+        let same_order = self.map(tx).order.iter().eq(rows.iter().map(|(k, _)| k));
+        let removed: Vec<_> = self
+            .map(tx)
+            .order
+            .iter()
+            .filter(|k| !unique.contains(k))
+            .cloned()
+            .collect();
+        let mut order = Vec::new();
+        let mut inserted = Vec::new();
+        for (k, v) in rows {
+            if let Some(entry) = self.map(tx).items.get(&k) {
+                let state = entry.value;
+                if !state.with(tx, |old| equal(old, &v)) {
+                    state.update(tx, |value| *value = v);
+                }
+            } else {
+                inserted.push((
+                    k.clone(),
+                    Entry {
+                        value: State(tx.runtime.allocate(v)),
+                        owner: None,
+                    },
+                ));
+            }
+            if !same_order {
+                order.push(k);
+            }
+        }
+        if same_order {
+            return;
+        }
+        let mut notify = Vec::new();
+        let mut retired = Vec::new();
+        self.0.update(tx, |map| {
+            let membership = map.membership.borrow();
+            for key in removed {
+                retired.push(map.items.remove(&key).unwrap());
+                if let Some(signal) = membership.get(&key).and_then(Weak::upgrade) {
+                    notify.push(signal)
+                }
+            }
+            for (key, entry) in inserted {
+                if let Some(signal) = membership.get(&key).and_then(Weak::upgrade) {
+                    notify.push(signal)
+                }
+                map.items.insert(key, entry);
+            }
+            map.order = order;
+            map.version += 1;
+            map.log.clear();
+        });
+        for member in notify {
+            tx.runtime.changed(&member)
+        }
+        for entry in retired {
+            Self::retire(tx, entry)
+        }
+    }
+
     /// Returns false if the key was absent.
     pub fn remove(self, tx: &mut Tx<'_>, key: &K) -> bool {
         let Some(index) = self.map(tx).order.iter().position(|k| k == key) else {
@@ -313,6 +400,11 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
         if let Some(member) = member {
             tx.runtime.changed(&member)
         }
+        Self::retire(tx, entry);
+        true
+    }
+
+    fn retire(tx: &mut Tx<'_>, entry: Entry<V>) {
         if let Some(owner) = entry.owner {
             tx.runtime.dispose(owner);
         } else if let Some(value) = tx.runtime.rx.values.remove(entry.value.id)
@@ -320,7 +412,6 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
         {
             tx.runtime.changed(signal);
         }
-        true
     }
 
     /// Moves a key to a final index without invalidating item bindings.

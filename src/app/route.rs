@@ -639,6 +639,12 @@ impl App {
                     self.reveal(id)
                 }
                 ui::Request::Scroll(id, p) if self.available(id) => self.scroll_to(id, p),
+                ui::Request::ScrollBy(id, p) if self.available(id) => {
+                    if let Some(offset) = self.scroll_offset(id) {
+                        self.scroll_to(id, offset + p)
+                    }
+                }
+                ui::Request::List(id, request) => self.tree.borrow_mut().request_list(id, request),
                 _ => {}
             }
         }

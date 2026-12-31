@@ -802,7 +802,10 @@ impl View<'_> {
     }
 }
 mod list;
+mod list_control;
 pub(crate) use list::refresh_lists;
+use list_control::ListRequest;
+pub use list_control::{ListAlign, ListInfo, ListPosition, ListRow};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Overlay {
@@ -868,6 +871,8 @@ pub(crate) enum Request {
     Focus(NodeId),
     Reveal(NodeId),
     Scroll(NodeId, Point),
+    ScrollBy(NodeId, Point),
+    List(NodeId, ListRequest),
     Blur(NodeId),
 }
 
@@ -890,6 +895,10 @@ impl Target {
     pub fn reveal(self, cx: &mut Cx) {
         self.requests
             .update(cx, |queue| queue.push(Request::Reveal(self.id)))
+    }
+    pub fn scroll_by(self, cx: &mut Cx, delta: Point) {
+        self.requests
+            .update(cx, |queue| queue.push(Request::ScrollBy(self.id, delta)))
     }
     pub fn scroll_to(self, cx: &mut Cx, offset: Point) {
         self.requests

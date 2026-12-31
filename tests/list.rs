@@ -284,3 +284,61 @@ fn an_outer_scroll_view_limits_the_materialized_range() {
     assert_eq!(app.bounds(app.find("500").unwrap()).unwrap().y, 0.);
     assert!(app.find("0").is_none());
 }
+
+#[test]
+fn a_variable_height_jump_lands_on_the_measured_row_and_restores_the_reading_position() {
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<String, f32>();
+        let mut list = ui
+            .list(rows, |ui, k, height| {
+                ui.column(|_| {}).height(height).test_id(k);
+            })
+            .grow()
+            .gap(1.5)
+            .padding(4.5)
+            .estimated_row_height(42.)
+            .overscan(24.);
+        handles = Some((rows, list.target(), list.list_info()))
+    });
+    let (rows, target, info) = handles.unwrap();
+    app.resize(Size::new(222., 148.), 1.5);
+    let source = |i: usize| (i.to_string(), 15.25 + (i % 7) as f32 * 4.);
+    app.update(|cx| {
+        rows.reconcile(cx, (0..5000).map(source));
+        target.scroll_to_row(cx, 3210, ListAlign::End);
+    });
+    let read = app.peek(|rx| info.cloned(rx));
+    assert_eq!(read.count, 5000);
+    assert!(read.rows.len() < 20);
+    assert_eq!(read.visible().last().unwrap().visible.height, 3.);
+    assert_eq!(read.row(3210).unwrap().bounds.bottom(), 143.5);
+    let pos = read.top.unwrap();
+    let anchored = read.row(pos.index).unwrap().clone();
+    app.update(|cx| target.follow_tail(cx, true));
+    assert!(app.peek(|rx| info.with(rx, |i| i.following_tail)));
+    assert_eq!(
+        app.bounds(app.find("4999").unwrap()).unwrap().bottom(),
+        143.5
+    );
+    app.update(|cx| {
+        target.follow_tail(cx, false);
+        target.restore_position(cx, pos);
+    });
+    let id = app.find(&pos.index.to_string()).unwrap();
+    assert_eq!(app.bounds(id).unwrap().y, anchored.bounds.y);
+    app.update(|cx| {
+        rows.reconcile(cx, (0..5000).map(source).rev());
+    });
+    assert_eq!(app.bounds(id).unwrap().y, anchored.bounds.y);
+    assert_eq!(
+        app.peek(|rx| info.with(rx, |i| i.top.unwrap().index)),
+        4999 - pos.index
+    );
+    app.update(|cx| {
+        target.remeasure(cx, 0..5000);
+        target.scroll_to_row(cx, 11, ListAlign::Center);
+    });
+    let r = app.peek(|rx| info.with(rx, |i| i.row(11).unwrap().bounds));
+    assert_eq!(r.y + r.height * 0.5, 74.);
+}

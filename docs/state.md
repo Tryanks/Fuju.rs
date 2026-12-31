@@ -145,6 +145,14 @@ fn main() {
   to one exact instance, save its handle and use `try_with` or
   `try_update`. Either returns `Err(Gone)` after the instance is removed.
 
+A model that receives full snapshots can use `Keyed::reconcile` with an iterator of unique key/value pairs. It keeps each surviving entry, updates only changed values and removes entries missing from the snapshot. `reconcile_by` takes an equality function, such as `Arc::ptr_eq`. A changed key order resets the structural cursor. For individual updates, `insert`, `update`, `move_to` and `remove` avoid scanning a new snapshot.
+
+### Controlling a virtual list
+
+Keep the list view's `target()` to drive it from events. `scroll_to_row` accepts an index and a `ListAlign` value. The list estimates the position, mounts the row and corrects the offset using its measured height. `Nearest` only moves the viewport when needed. `follow_tail(cx, true)` jumps to the end and enables following. Pass false to keep the current place while more rows arrive.
+
+`list_info()` returns a read handle. Its value includes the logical top row and fractional offset, the follow state, the total count and the mounted rows. Each mounted row gives its index, node ID, bounds and visible rectangle. A row in the overscan margin may have an empty visible rectangle. For a saved place in an unchanged order, use `restore_position`. To save across a reorder, store the row key with the offset and resolve its current index with `Keyed::index_of`. A mounted list maintains its own anchor during edits. Use `remeasure` when an external source such as a font service changes the intrinsic sizes of a range of rows.
+
 ## Tasks and lifetimes
 
 Calling a helper function leaves the current scope unchanged. `ui.scope`
