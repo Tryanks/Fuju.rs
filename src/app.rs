@@ -118,14 +118,22 @@ impl App {
         self.rt.peek(f)
     }
     pub fn needs_frame(&self) -> bool {
-        self.rt.has_pending() || self.tree.borrow().changed || self.tree.borrow().timeline.active()
+        self.next_wake() == Some(std::time::Duration::ZERO)
+    }
+    /// Next timer deadline, or zero when this window needs a frame now.
+    pub fn next_wake(&self) -> Option<std::time::Duration> {
+        if self.tree.borrow().changed {
+            Some(std::time::Duration::ZERO)
+        } else {
+            self.rt.next_wake()
+        }
     }
     pub fn tick(&mut self) {
-        let dt = self.tree.borrow_mut().timeline.tick();
-        self.advance(dt)
+        self.rt.tick();
+        self.flush()
     }
     pub fn advance(&mut self, dt: std::time::Duration) {
-        self.tree.borrow_mut().timeline.advance(&mut self.rt, dt);
+        self.rt.advance(dt);
         self.flush()
     }
     fn layout(&mut self) {

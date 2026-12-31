@@ -9,6 +9,8 @@ mod graph;
 mod input;
 mod keyed;
 mod tasks;
+mod time;
+pub use time::Timer;
 
 pub use graph::Rx;
 pub use input::{Formula, Input, TextInput, bind};
@@ -305,6 +307,7 @@ pub struct Runtime {
     scopes: SlotMap<OwnerId, Scope>,
     root: ScopeId,
     mailbox: Mailbox,
+    timers: time::Timers,
     failed: Cell<bool>,
     flushing: bool,
     epoch: u64,
@@ -344,6 +347,7 @@ impl Runtime {
             scopes,
             root,
             mailbox: Mailbox::default(),
+            timers: Default::default(),
             failed: Cell::new(false),
             flushing: false,
             epoch: 0,
@@ -436,6 +440,7 @@ impl Runtime {
             self.rx.graph.remove(id);
         }
         self.mailbox.cancel(data.tasks, data.inboxes);
+        self.timers.cancel_scope(scope);
         for key in data.children {
             self.dispose_scope(ScopeId {
                 world: scope.world,

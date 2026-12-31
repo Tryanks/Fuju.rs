@@ -1,6 +1,6 @@
 //! Frame-driven transitions with deterministic time for headless hosts.
 use crate::*;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Easing {
@@ -53,35 +53,6 @@ impl Interpolate for Color {
     }
 }
 
-type Step = Box<dyn FnMut(&mut Cx, Duration) -> bool>;
-struct Track {
-    id: u64,
-    scope: ScopeId,
-    step: Step,
-}
-#[derive(Default)]
-pub(crate) struct Timeline {
-    active: Vec<Track>,
-    next: u64,
-    last: Option<Instant>,
-}
-impl Timeline {
-    pub(crate) fn active(&self) -> bool {
-        !self.active.is_empty()
-    }
-    pub(crate) fn tick(&mut self) -> Duration {
-        let now = Instant::now();
-        self.last.replace(now).map_or(Duration::ZERO, |at| now - at)
-    }
-    pub(crate) fn advance(&mut self, rt: &mut Runtime, dt: Duration) {
-        self.active
-            .retain_mut(|a| rt.is_alive(a.scope) && rt.run(a.scope, |cx| (a.step)(cx, dt)));
-        if !self.active() {
-            self.last = None
-        }
-    }
-}
-
 impl Ui<'_> {
     /// Follow a value. Retargeting starts at the last interpolated value.
     pub fn animate<T: Interpolate>(
@@ -92,45 +63,33 @@ impl Ui<'_> {
     ) -> Read<T> {
         let initial = self.peek(|rx| source.get(rx));
         let shown = self.state(initial);
-        let tree = self.tree.clone();
-        let id = {
-            let mut t = tree.borrow_mut();
-            t.timeline.next += 1;
-            t.timeline.next
-        };
+        let mut active: Option<Timer> = None;
         self.effect(
             move |rx| source.get(rx),
             move |cx, end| {
+                if let Some(timer) = active.take() {
+                    timer.cancel(cx);
+                }
                 let start = shown.get(cx);
-                let mut t = tree.borrow_mut();
-                let timeline = &mut t.timeline;
-                timeline.active.retain(|a| a.id != id);
                 if start == end || duration.is_zero() {
                     shown.set(cx, end);
                     return;
                 }
-                if !timeline.active() {
-                    timeline.last = Some(Instant::now())
-                }
                 let mut elapsed = Duration::ZERO;
-                timeline.active.push(Track {
-                    id,
-                    scope: cx.scope(),
-                    step: Box::new(move |cx, dt| {
-                        elapsed = elapsed.saturating_add(dt);
-                        let running = elapsed < duration;
-                        let t = easing.sample(elapsed.as_secs_f32() / duration.as_secs_f32());
-                        shown.set(
-                            cx,
-                            if running {
-                                start.interpolate(end, t)
-                            } else {
-                                end
-                            },
-                        );
-                        running
-                    }),
-                })
+                active = Some(cx.on_frame(move |cx, dt| {
+                    elapsed = elapsed.saturating_add(dt);
+                    let running = elapsed < duration;
+                    let t = easing.sample(elapsed.as_secs_f32() / duration.as_secs_f32());
+                    shown.set(
+                        cx,
+                        if running {
+                            start.interpolate(end, t)
+                        } else {
+                            end
+                        },
+                    );
+                    running
+                }));
             },
         );
         shown.read()

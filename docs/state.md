@@ -199,6 +199,8 @@ thread. Removing a scope drops its pending futures, which can interrupt
 them at any await point. Put work that must survive a row in a longer-lived
 owner, such as the application model.
 
+For a delayed action use `ui.after(delay, callback)` during construction or `cx.after` from a handler. Use `next_frame` to defer work until the next frame. For a per-frame simulation, `cx.on_frame(|cx, dt| …)` supplies elapsed time and repeats while the callback returns true. Each method returns a `Timer`. Call `timer.cancel(cx)` to stop it early. Timers follow the scope that scheduled them, including timers created by another callback. A delayed action requests a wake at its deadline. An animation requests a frame on every step.
+
 Normal removal cancels tasks, closes inboxes and disposes child scopes.
 Registered `on_dispose` callbacks run after child cleanup, in reverse
 registration order within each scope. Dropping the app closes the root.

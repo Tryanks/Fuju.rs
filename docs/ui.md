@@ -81,7 +81,7 @@ Placements during trial passes have no effect. Use `is_final` when saving geomet
 
 ## Headless hosts
 
-Build `App::new`, install a text system, call `resize` and flush. The default `TestFonts` supplies deterministic metrics for tests. Supply the event loop's wake callback with `set_waker`. Deliver input via `event`, background changes via an inbox and synchronous model changes via `update`. When `needs_frame()` is true, call `tick()` and then `paint` or `scene`. In deterministic tests, use `advance(duration)` in place of `tick()`. The scene carries drawing commands and can be inspected without a device. See [the window tests](../tests/window.rs).
+Build `App::new`, install a text system, call `resize` and flush. The default `TestFonts` supplies deterministic metrics for tests. Supply the event loop's wake callback with `set_waker`. Deliver input via `event`, background changes via an inbox and synchronous model changes via `update`. If `next_wake()` returns a nonzero delay, wake the host again after that delay. When `needs_frame()` is true, call `tick()` and then `paint` or `scene`. In deterministic tests, use `advance(duration)` in place of `tick()`. The scene carries drawing commands and can be inspected without a device. See [the window tests](../tests/window.rs).
 
 ## Touch and clipboard
 

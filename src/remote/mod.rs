@@ -125,6 +125,7 @@ struct Page {
     dom: Dom,
     mirror: Mirror,
     requested: bool,
+    delayed: Option<std::time::Instant>,
     caret: Option<crate::Rect>,
     reads: i32,
     paste: Option<(Option<crate::NodeId>, Vec<u16>)>,
@@ -160,6 +161,7 @@ impl Page {
             dom,
             mirror: Mirror::default(),
             requested: false,
+            delayed: None,
             caret: None,
             reads: 0,
             paste: None,
@@ -179,8 +181,29 @@ impl Page {
             return;
         }
         self.requested = true;
+        self.delayed = None;
         let mut msg = Bytes::message(4, WINDOW);
         msg.float(0.);
+        self.dom.messages.push(msg);
+    }
+    fn schedule(&mut self) {
+        if self.requested {
+            return;
+        }
+        let Some(delay) = self.app.next_wake() else {
+            return;
+        };
+        if delay.is_zero() {
+            return self.request();
+        }
+        let delay = delay.min(Duration::from_secs(86400));
+        let at = std::time::Instant::now() + delay;
+        if self.delayed.is_some_and(|old| old <= at) {
+            return;
+        }
+        self.delayed = Some(at);
+        let mut msg = Bytes::message(4, WINDOW);
+        msg.float((delay.as_secs_f32() * 1000.).max(1.));
         self.dom.messages.push(msg);
     }
     fn present(&mut self, title: &str) {
@@ -269,9 +292,7 @@ impl Page {
             m.text(&text);
             self.dom.messages.push(m);
         }
-        if self.app.needs_frame() {
-            self.request()
-        }
+        self.schedule();
         Ok(true)
     }
 
@@ -279,8 +300,9 @@ impl Page {
         let a = &c.args;
         let input = match (c.slot, a.len()) {
             (0, 2) => {
-                if self.requested {
+                if self.requested || self.delayed.is_some() {
                     self.requested = false;
+                    self.delayed = None;
                     self.present(title);
                 }
                 return Ok(true);

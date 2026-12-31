@@ -218,7 +218,6 @@ pub struct Interaction {
     pub focused: bool,
 }
 pub(crate) struct Tree {
-    pub timeline: crate::animation::Timeline,
     pub requests: State<Vec<Request>>,
     pub nodes: SlotMap<NodeId, Node>,
     pub root: NodeId,
@@ -232,7 +231,6 @@ pub(crate) struct Tree {
 impl Tree {
     pub fn new(scope: ScopeId, requests: State<Vec<Request>>) -> TreeRef {
         let mut tree = Tree {
-            timeline: Default::default(),
             requests,
             nodes: SlotMap::with_key(),
             root: NodeId::default(),
@@ -389,6 +387,17 @@ impl Ui<'_> {
     }
     pub fn task(&mut self, f: impl Future<Output = ()> + 'static) {
         self.rt.task(self.scope, f);
+    }
+    /// A callback for the first frame of this scope.
+    pub fn next_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
+        self.rt.run(self.scope, |cx| cx.next_frame(f))
+    }
+    pub fn after(
+        &mut self,
+        delay: std::time::Duration,
+        f: impl FnOnce(&mut Cx) + 'static,
+    ) -> Timer {
+        self.rt.run(self.scope, |cx| cx.after(delay, f))
     }
     pub fn on_dispose(&mut self, f: impl FnOnce() + 'static) {
         self.rt.on_dispose(self.scope, f)

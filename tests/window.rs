@@ -367,3 +367,34 @@ fn inline_children_share_layout_hit_testing_clipping_and_foreground_order() {
     assert_eq!(app.find("link"), Some(link));
     assert_eq!(app.peek(|rx| geometry.get(rx)).visible.width, 41.75);
 }
+
+#[test]
+fn delayed_work_wakes_once_and_cannot_outlive_its_branch() {
+    let mut app = App::new(|ui| {
+        let value = ui.state(0);
+        let open = ui.state(true);
+        ui.show(open, move |ui| {
+            ui.after(Duration::from_secs(12), move |cx| {
+                value.set(cx, 1);
+                cx.next_frame(move |cx| {
+                    open.set(cx, false);
+                    cx.next_frame(|_| panic!("ran after disposal"));
+                });
+            });
+            ui.after(Duration::from_secs(20), |_| panic!("expired timer ran"));
+        });
+        ui.text(value.select(|i| i.to_string()));
+    });
+    app.scene();
+    assert!(!app.needs_frame() && app.next_wake().is_some());
+    app.advance(Duration::from_secs(11));
+    assert!(app.semantics().iter().any(|n| n.name == "0"));
+    app.advance(Duration::from_secs(1));
+    app.scene();
+    assert!(app.semantics().iter().any(|n| n.name == "1"));
+    assert!(app.needs_frame());
+    app.advance(Duration::ZERO);
+    app.scene();
+    assert!(app.next_wake().is_none());
+    app.advance(Duration::from_secs(80));
+}

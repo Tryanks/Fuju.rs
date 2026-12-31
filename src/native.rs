@@ -418,14 +418,34 @@ impl ApplicationHandler<Message> for Host {
             Ok(())
         })
     }
-    #[cfg(all(target_os = "linux", feature = "webview"))]
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        if self.windows.iter_mut().any(|s| s.webviews.pump()) {
-            events.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(
-                std::time::Instant::now() + std::time::Duration::from_millis(16),
-            ))
-        } else {
-            events.set_control_flow(winit::event_loop::ControlFlow::Wait)
-        }
+        self.with_boundary(events, |host| {
+            use std::time::Instant;
+            use winit::event_loop::ControlFlow;
+            let mut deadline = None;
+            for surface in &mut host.windows {
+                let size = surface.spec.app.size();
+                if size.width <= 0. || size.height <= 0. {
+                    continue;
+                }
+                let next = surface.spec.app.next_wake();
+                #[cfg(all(target_os = "linux", feature = "webview"))]
+                let next = if surface.webviews.pump() {
+                    let interval = std::time::Duration::from_millis(16);
+                    Some(next.map_or(interval, |t| t.min(interval)))
+                } else {
+                    next
+                };
+                if let Some(remaining) = next {
+                    if remaining.is_zero() {
+                        surface.window.request_redraw();
+                    } else if let Some(at) = Instant::now().checked_add(remaining) {
+                        deadline = Some(deadline.map_or(at, |old: Instant| old.min(at)))
+                    }
+                }
+            }
+            events.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+            Ok(())
+        })
     }
 }
