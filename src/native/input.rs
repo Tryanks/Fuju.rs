@@ -1,7 +1,7 @@
 //! Reconcile an asynchronous input connection with the focused Rust client.
 use crate::*;
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
 pub(crate) enum Update {
     Edit(i64, Option<TextEdit>),
     Enter(i64),
@@ -9,7 +9,7 @@ pub(crate) enum Update {
     Insets([i32; 4]),
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
 pub(super) fn purpose(value: InputPurpose) -> i32 {
     match value {
         InputPurpose::Text => 0,
@@ -40,7 +40,7 @@ fn client(app: &App) -> Option<(NodeId, TextInputState)> {
 }
 
 impl InputMirror {
-    #[cfg(any(target_os = "ios", target_os = "android"))]
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
     pub fn receive(&mut self, app: &mut App, update: Update) {
         match update {
             Update::Edit(session, edit) => self.edit(app, session, edit),
@@ -76,20 +76,40 @@ impl InputMirror {
     /// Only an external change or a rejected operation replaces the input
     /// connection. An accepted edit may already have a successor in flight.
     pub fn refresh(&mut self, app: &App) -> bool {
-        let next = client(app);
-        if !self.rejected && self.current == next {
+        if !self.rejected && self.matches_client(app) {
             return false;
         }
         self.rejected = false;
-        self.current = next;
+        self.current = client(app);
         self.session += 1;
         true
+    }
+    fn matches_client(&self, app: &App) -> bool {
+        // A frame that only moves the caret or scrolls the field must not
+        // allocate a second copy of the whole editing buffer.
+        if let Some((id, state)) = &self.current {
+            if app.focused() != Some(*id) || !app.window_info().focused {
+                return false;
+            }
+            let t = app.tree.borrow();
+            let Some(node) = t.nodes.get(*id).filter(|n| n.layout.visible) else {
+                return false;
+            };
+            if let Some(e) = &node.editor {
+                return e.options == state.options
+                    && e.multiline == state.multiline
+                    && e.presented_selection() == state.selection
+                    && e.marked_range() == state.marked
+                    && e.presented().as_ref() == state.text.as_ref();
+            }
+        }
+        self.current == client(app)
     }
     pub fn accepts(&self, app: &App, session: i64) -> bool {
         !self.rejected
             && self.session == session
             && self.current.is_some()
-            && self.current == client(app)
+            && self.matches_client(app)
     }
     pub fn edit(&mut self, app: &mut App, session: i64, edit: Option<TextEdit>) {
         app.flush();
@@ -111,7 +131,7 @@ impl InputMirror {
             state.marked = marked;
             // If an application reformats its value, refresh must send the
             // authoritative state before another input from this session.
-            self.rejected = self.current != client(app);
+            self.rejected = !self.matches_client(app);
         }
     }
 }

@@ -9,6 +9,8 @@ use std::{
 };
 
 static NEXT: AtomicI64 = AtomicI64::new(1);
+#[cfg(target_os = "macos")]
+mod mac;
 
 /// A snapshot only lives for the duration of one call across this boundary.
 /// The four indices count UTF-16 units. Text bytes use UTF-8 in both directions.
@@ -42,13 +44,15 @@ unsafe extern "C" {
 struct Sender {
     id: i64,
     events: EventLoopProxy<HostEvent>,
+    #[cfg(target_os = "macos")]
+    geometry: std::cell::RefCell<Option<mac::Geometry>>,
 }
 
 pub(super) struct Keyboard {
     pub id: i64,
     pub mirror: InputMirror,
     peer: *mut c_void,
-    // Retain the address passed to UIKit until after fj_input_drop.
+    // Retain the address passed to the native view until after fj_input_drop.
     _sender: Box<Sender>,
     caret: Option<Rect>,
 }
@@ -56,21 +60,28 @@ pub(super) struct Keyboard {
 impl Keyboard {
     pub fn new(window: &Window, events: EventLoopProxy<HostEvent>) -> Result<Self, String> {
         let handle = window.window_handle().map_err(|e| e.to_string())?;
-        let RawWindowHandle::UiKit(h) = handle.as_raw() else {
-            return Err("Expected a UIKit view".into());
+        let view = match handle.as_raw() {
+            #[cfg(target_os = "ios")]
+            RawWindowHandle::UiKit(h) => h.ui_view.as_ptr(),
+            #[cfg(target_os = "macos")]
+            RawWindowHandle::AppKit(h) => h.ns_view.as_ptr(),
+            _ => return Err("Expected an Apple view".into()),
         };
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let owner = Box::new(Sender { id, events });
+        let owner = Box::new(Sender {
+            id,
+            events,
+            #[cfg(target_os = "macos")]
+            geometry: Default::default(),
+        });
         // The view is borrowed from the window and used only on its main thread.
-        let peer = unsafe {
-            fj_input_create(
-                h.ui_view.as_ptr(),
-                std::ptr::from_ref(&*owner).cast(),
-                changed,
-            )
-        };
+        let peer = unsafe { fj_input_create(view, std::ptr::from_ref(&*owner).cast(), changed) };
         if peer.is_null() {
-            return Err("Unable to create a UIKit input client".into());
+            return Err("Unable to create a native text input client".into());
+        }
+        #[cfg(target_os = "macos")]
+        unsafe {
+            mac::install(peer);
         }
         Ok(Self {
             id,
@@ -83,7 +94,12 @@ impl Keyboard {
 
     pub fn sync(&mut self, app: &App) -> Result<(), String> {
         let previous = self.mirror.current.as_ref().map(|(id, _)| *id);
-        if self.mirror.refresh(app) {
+        let changed = self.mirror.refresh(app);
+        #[cfg(target_os = "macos")]
+        self._sender
+            .geometry
+            .replace(mac::Geometry::snapshot(app, &self.mirror));
+        if changed {
             self.caret = None;
             let Some((id, state)) = &self.mirror.current else {
                 // A null value resigns only our own input client.
@@ -109,7 +125,7 @@ impl Keyboard {
                 from,
                 to,
             };
-            // UIKit makes its own copy before the call returns.
+            // The native view makes its own copy before the call returns.
             unsafe {
                 fj_input_bind(
                     self.peer,
@@ -123,7 +139,7 @@ impl Keyboard {
         }
         if self.mirror.current.is_some()
             && let Some(rect) = app.caret()
-            && self.caret != Some(rect)
+            && (cfg!(target_os = "macos") || self.caret != Some(rect))
         {
             unsafe { fj_input_caret(self.peer, rect.x, rect.y, rect.width, rect.height) };
             self.caret = Some(rect);
@@ -167,6 +183,6 @@ unsafe extern "C" fn changed(sender: *const c_void, session: i64, input: *const 
         };
         let _ = sender
             .events
-            .send_event(HostEvent(Message::MobileInput(sender.id, change)));
+            .send_event(HostEvent(Message::TextInput(sender.id, change)));
     }));
 }

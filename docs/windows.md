@@ -164,3 +164,18 @@ Use `window.write_clipboard_png(cx, png, done)` to offer encoded PNG
 bytes. The callback receives the host's result. The Android activity
 currently returns false. A browser may require a secure context and a user
 gesture, and accepts at most 16 MiB per image through this interface.
+
+## macOS text input
+
+When an editable client has focus, a private AppKit responder supplies the
+selection, marked range and surrounding text to the input method. It applies
+replacement ranges in UTF-16 units. Normal keys still follow the focused
+Rust event path. The client publishes marked text separately from the
+committed model value. It withholds surrounding text for password fields.
+
+For a built-in editor, point and range queries use the last completed
+paragraph layout in window coordinates. AppKit receives screen coordinates
+for the first line of a range. A custom element can supply the selected
+range's rectangles and a caret. Queries for other ranges on a custom
+element use the caret as the anchor. Pending native edits keep their local
+text and selection available while Rust processes the update.

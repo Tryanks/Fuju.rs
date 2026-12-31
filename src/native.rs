@@ -14,12 +14,12 @@ use winit::{
 };
 #[cfg(target_os = "android")]
 pub(crate) mod android;
+#[cfg(target_vendor = "apple")]
+mod apple_input;
 mod environment;
 mod images;
-#[cfg(any(test, target_os = "android", target_os = "ios"))]
+#[cfg(any(test, target_os = "android", target_vendor = "apple"))]
 mod input;
-#[cfg(target_os = "ios")]
-mod ios;
 pub use images::decode_image;
 mod accessibility;
 mod clipboard;
@@ -121,8 +121,10 @@ enum Message {
     Quit,
     Run(WindowId, std::sync::Weak<()>, host::Posted),
     Wake(WindowId),
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    MobileInput(i64, input::Update),
+    #[cfg(any(target_os = "android", target_vendor = "apple"))]
+    TextInput(i64, input::Update),
+    #[cfg(target_os = "macos")]
+    EditCommand(i64, i64, TextCommand),
     #[cfg(any(target_vendor = "apple", target_os = "windows"))]
     Environment(WindowId),
     #[cfg(target_os = "linux")]
@@ -162,8 +164,8 @@ struct Surface {
     ime: Option<InputPurpose>,
     #[cfg(target_os = "android")]
     keyboard: Option<android::ime::Keyboard>,
-    #[cfg(target_os = "ios")]
-    keyboard: Option<ios::Keyboard>,
+    #[cfg(target_vendor = "apple")]
+    keyboard: Option<apple_input::Keyboard>,
     spec: WindowSpec,
 }
 /// Run the native host in a caller-built event loop. Configure platform
@@ -251,8 +253,8 @@ impl Surface {
             use winit::platform::android::ActiveEventLoopExtAndroid;
             android::ime::Keyboard::new(events.android_app(), proxy.clone())
         };
-        #[cfg(target_os = "ios")]
-        let keyboard = Some(ios::Keyboard::new(&window, proxy.clone())?);
+        #[cfg(target_vendor = "apple")]
+        let keyboard = Some(apple_input::Keyboard::new(&window, proxy.clone())?);
         spec.app.set_waker(move || {
             let _ = proxy.send_event(HostEvent(Message::Wake(id)));
         });
@@ -285,7 +287,7 @@ impl Surface {
             cursor: Cursor::Default,
             spec,
             ime: None,
-            #[cfg(any(target_os = "android", target_os = "ios"))]
+            #[cfg(any(target_os = "android", target_vendor = "apple"))]
             keyboard,
         };
         #[cfg(all(target_os = "android", feature = "webview"))]
@@ -351,10 +353,10 @@ impl Surface {
                 self.webviews.sync(&self.window, app)?;
                 let caret = app.caret();
                 let purpose = app.input_purpose();
-                #[cfg(any(target_os = "android", target_os = "ios"))]
+                #[cfg(any(target_os = "android", target_vendor = "apple"))]
                 let purpose = if let Some(keyboard) = &mut self.keyboard {
                     keyboard.sync(app)?;
-                    purpose.filter(|_| app.focused().and_then(|id| app.text_input(id)).is_none())
+                    purpose.filter(|_| keyboard.mirror.current.is_none())
                 } else {
                     purpose
                 };
@@ -703,55 +705,83 @@ impl ApplicationHandler<HostEvent> for Host {
     }
     fn user_event(&mut self, events: &ActiveEventLoop, event: HostEvent) {
         self.with_boundary(events, |host| {
-            let (id, access) =
-                match event.0 {
-                    Message::Continue => return Ok(()),
-                    Message::Quit => {
-                        host.quit(events);
-                        return Ok(());
+            let (id, access) = match event.0 {
+                Message::Continue => return Ok(()),
+                Message::Quit => {
+                    host.quit(events);
+                    return Ok(());
+                }
+                Message::Run(id, live, work) => {
+                    if let Some(i) = host
+                        .windows
+                        .iter()
+                        .position(|s| s.window.id() == id && live.ptr_eq(&Arc::downgrade(&s.live)))
+                    {
+                        work(&mut host.context(events, i));
+                        host.windows[i].spec.app.flush();
                     }
-                    Message::Run(id, live, work) => {
-                        if let Some(i) = host.windows.iter().position(|s| {
-                            s.window.id() == id && live.ptr_eq(&Arc::downgrade(&s.live))
-                        }) {
-                            work(&mut host.context(events, i));
-                            host.windows[i].spec.app.flush();
+                    return Ok(());
+                }
+                #[cfg(any(target_vendor = "apple", target_os = "windows"))]
+                Message::Environment(id) => {
+                    if let Some(s) = host.windows.iter_mut().find(|s| s.window.id() == id) {
+                        s.preferences();
+                        s.spec.app.flush();
+                    }
+                    return Ok(());
+                }
+                #[cfg(target_os = "linux")]
+                Message::Preferences(desktop) => {
+                    host.portal.current = desktop;
+                    for s in &mut host.windows {
+                        desktop.apply(s);
+                        s.spec.app.flush();
+                    }
+                    return Ok(());
+                }
+                #[cfg(any(target_os = "android", target_vendor = "apple"))]
+                Message::TextInput(id, update) => {
+                    for surface in &mut host.windows {
+                        if let Some(k) = &mut surface.keyboard
+                            && k.id == id
+                        {
+                            k.mirror.receive(&mut surface.spec.app, update);
+                            surface.window.request_redraw();
+                            break;
                         }
-                        return Ok(());
                     }
-                    #[cfg(any(target_vendor = "apple", target_os = "windows"))]
-                    Message::Environment(id) => {
-                        if let Some(s) = host.windows.iter_mut().find(|s| s.window.id() == id) {
-                            s.preferences();
-                            s.spec.app.flush();
+                    return Ok(());
+                }
+                #[cfg(target_os = "macos")]
+                Message::EditCommand(id, session, command) => {
+                    for surface in &mut host.windows {
+                        let Some(k) = &surface.keyboard else { continue };
+                        if k.id != id {
+                            continue;
                         }
-                        return Ok(());
-                    }
-                    #[cfg(target_os = "linux")]
-                    Message::Preferences(desktop) => {
-                        host.portal.current = desktop;
-                        for s in &mut host.windows {
-                            desktop.apply(s);
-                            s.spec.app.flush();
+                        let app = &mut surface.spec.app;
+                        app.flush();
+                        if !k.mirror.accepts(app, session) {
+                            break;
                         }
-                        return Ok(());
-                    }
-                    #[cfg(any(target_os = "android", target_os = "ios"))]
-                    Message::MobileInput(id, update) => {
-                        for surface in &mut host.windows {
-                            if let Some(k) = &mut surface.keyboard
-                                && k.id == id
-                            {
-                                k.mirror.receive(&mut surface.spec.app, update);
-                                surface.window.request_redraw();
-                                break;
-                            }
+                        let handled = app.event_with_clipboard(Event::TextCommand(command), |s| {
+                            host.clipboard.write(s)
+                        });
+                        if !handled
+                            && command == TextCommand::Paste
+                            && k.mirror.accepts(app, session)
+                            && let Some(text) = host.clipboard.read()
+                        {
+                            app.event(Event::Paste(text));
                         }
-                        return Ok(());
+                        surface.after_input();
+                        break;
                     }
-                    Message::Wake(id) => (id, None),
-                    Message::Access(e) => (e.window_id, Some(e.window_event)),
-                };
+                    return Ok(());
+                }
+                Message::Wake(id) => (id, None),
+                Message::Access(e) => (e.window_id, Some(e.window_event)),
+            };
             let Some(s) = host.windows.iter_mut().find(|s| s.window.id() == id) else {
                 return Ok(());
             };

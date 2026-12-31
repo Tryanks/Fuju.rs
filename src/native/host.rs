@@ -280,7 +280,7 @@ impl Host {
                             if s.spec.app.focused() == Some(id)
                                 && s.spec.app.input_purpose().is_some()
                             {
-                                #[cfg(any(target_os = "android", target_os = "ios"))]
+                                #[cfg(any(target_os = "android", target_vendor = "apple"))]
                                 if let Some(k) = &s.keyboard {
                                     k.show()?;
                                     continue;
@@ -308,6 +308,11 @@ impl Host {
         }
         for surface in &mut self.windows {
             if surface.spec.app.needs_frame() {
+                // A second key can arrive before the next display callback.
+                #[cfg(target_os = "macos")]
+                if let Some(input) = &mut surface.keyboard {
+                    input.sync(&surface.spec.app)?;
+                }
                 surface.window.request_redraw();
             }
         }

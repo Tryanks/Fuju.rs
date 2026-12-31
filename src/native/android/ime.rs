@@ -180,6 +180,6 @@ extern "system" fn deliver(
             2 => Update::Insets([a, b, c, d]),
             _ => return,
         };
-        let _ = events.send_event(HostEvent(Message::MobileInput(id, update)));
+        let _ = events.send_event(HostEvent(Message::TextInput(id, update)));
     }));
 }

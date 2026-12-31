@@ -1,11 +1,6 @@
 #import <UIKit/UIKit.h>
 
-typedef struct {
-    const uint8_t *text;
-    size_t len, anchor, cursor, from, to;
-} FjInputBuffer;
-
-typedef void (*FjInputChanged)(const void *, int64_t, const FjInputBuffer *);
+#import "input.h"
 
 // The system performs synchronous UITextInput queries against this private
 // view. Drawing, hit testing and the accessibility tree belong to Fuju.
