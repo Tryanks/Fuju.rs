@@ -142,16 +142,28 @@ fn window(body: Typeface, alternate: Typeface) -> Result<WindowSpec, String> {
     let label = body.at(16.)
         .with_fallbacks([alternate.family()])
         .with_features([FontFeature::TABULAR_NUMBERS]);
-    WindowSpec::new("Clock", |ui| {
-        ui.text("10:28").font(label);
-    }).with_fonts(&[body, alternate])
+    WindowSpec::new_with_fonts("Clock", &[body, alternate], |ui| {
+        let fonts = ui.window().text_system();
+        let digits = label.clone();
+        ui.text("10:28")
+            .font(label)
+            .width(fonts.select(move |s| s.measure("00:00", &digits).width));
+    })
 }
 ```
+
+Use `new_with_fonts` when the initial build needs to measure text. The
+chainable `with_fonts` installs the faces after the build. In bindings and
+event handlers, `ui.window().text_system()` gives a read handle to the
+same text system as layout. Use `select` for a single measurement or
+`cloned(rx)` for a series of measurements. Bindings update when the
+host replaces the inventory. A snapshot taken by `ui.peek` stays fixed.
 
 Use `WindowContext::set_fonts` to replace the set on a running window.
 Layout and painting change together. An empty slice returns to the system
 inventory. If you run your own host, pass clones of the same inventory
-to `App::set_text_system` and the renderer's `set_fonts`.
+to `App::with_text_system` and the renderer. On replacement, update both
+`App::set_text_system` and the renderer's `set_fonts`.
 
 `Typeface::at` starts with the face's embedded family, weight and style.
 Set `weight` to request another weight. `FontFeature::new(*b"liga", 0)`

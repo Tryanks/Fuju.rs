@@ -2,7 +2,7 @@ use crate::{
     ui::{Node, Tree, TreeRef},
     *,
 };
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 mod window;
 pub use window::*;
 mod accessibility;
@@ -24,7 +24,7 @@ pub use text_geometry::TextGeometry;
 pub struct App {
     rt: Runtime,
     pub(crate) tree: TreeRef,
-    fonts: Box<dyn TextSystem>,
+    fonts: Rc<dyn TextSystem>,
     size: Size,
     scale: f32,
     focus: Option<NodeId>,
@@ -43,11 +43,21 @@ pub struct App {
     window_focused: bool,
 }
 impl App {
+    /// A deterministic application with fixed test metrics.
     pub fn new(build: impl FnOnce(&mut Ui)) -> Self {
+        Self::with_text_system(TestFonts, build)
+    }
+    /// Mount the initial tree with the host's text system already available.
+    pub fn with_text_system(fonts: impl TextSystem + 'static, build: impl FnOnce(&mut Ui)) -> Self {
+        let fonts: Rc<dyn TextSystem> = Rc::new(fonts);
         let mut rt = Runtime::new();
         let scope = rt.root();
         let requests = rt.state(scope, Vec::new());
-        let tree = Tree::new(scope, requests, WindowHandle::new(&mut rt, requests));
+        let tree = Tree::new(
+            scope,
+            requests,
+            WindowHandle::new(&mut rt, requests, fonts.clone()),
+        );
         let parent = tree.borrow().root;
         build(&mut Ui {
             rt: &mut rt,
@@ -58,7 +68,7 @@ impl App {
         Self {
             rt,
             tree,
-            fonts: Box::new(TestFonts),
+            fonts,
             size: WindowInfo::default().size,
             scale: 1.,
             focus: None,
@@ -78,7 +88,11 @@ impl App {
         }
     }
     pub fn set_text_system(&mut self, fonts: impl TextSystem + 'static) {
-        self.fonts = Box::new(fonts);
+        self.fonts = Rc::new(fonts);
+        let slot = self.window().fonts;
+        self.rt.run(self.rt.root(), |cx| {
+            slot.update(cx, |f| *f = self.fonts.clone())
+        });
         let mut t = self.tree.borrow_mut();
         for n in t.nodes.values_mut() {
             n.dirty = true;
