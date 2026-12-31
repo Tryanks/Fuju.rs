@@ -52,6 +52,7 @@ impl Fields {
             || old.rtl != f.rtl
             || old.multiline != f.multiline
             || old.disabled != f.disabled
+            || old.reports_paste != f.reports_paste
         {
             style(entry.id, f, out);
         }
@@ -92,12 +93,17 @@ impl Fields {
         }
     }
 
-    pub fn report(&mut self, app: &mut App, c: &Callback, out: &mut Vec<Bytes>) -> io::Result<()> {
+    pub fn report(
+        &mut self,
+        app: &mut App,
+        c: &Callback,
+        out: &mut Vec<Bytes>,
+    ) -> io::Result<bool> {
         let [id, kind, a, b, len, number, version] = c.args[..] else {
             return Err(invalid());
         };
         let kind = kind as i32;
-        if !(0..=3).contains(&kind)
+        if !(0..=4).contains(&kind)
             || c.strings.len() != usize::from(kind == 0)
             || number as i32 <= self.seen
         {
@@ -106,7 +112,7 @@ impl Fields {
         let previous = self.seen;
         self.seen = number as i32;
         let Some((&node, e)) = self.entries.iter_mut().find(|(_, e)| e.id == id as i32) else {
-            return Ok(());
+            return Ok(false);
         };
         if kind == 2 {
             e.focused = a != 0.;
@@ -116,15 +122,23 @@ impl Fields {
                 app.focus(None)
             }
             self.sync_focus(app.focused(), out);
-            return Ok(());
+            return Ok(false);
         }
         // A preceding key (for example Enter to submit) may have rewritten
         // the model before the next frame. Publish it as of the previous
         // report so the client can replay what was typed in the meantime.
         app.flush();
         let Some(current) = app.field(node) else {
-            return Ok(());
+            return Ok(false);
         };
+        // A paste carries no offsets into a particular text version. It
+        // still belongs to this focused editor, never to a replacement.
+        if kind == 4 {
+            return Ok(current.reports_paste
+                && !current.disabled
+                && app.focused() == Some(node)
+                && e.composition_base.is_none());
+        }
         if current.text
             != e.composition_base
                 .as_ref()
@@ -135,7 +149,7 @@ impl Fields {
             e.field = current;
         }
         if e.version != version as i32 {
-            return Ok(());
+            return Ok(false);
         }
         if a < 0. || b < 0. {
             return Err(invalid());
@@ -143,7 +157,7 @@ impl Fields {
         if kind == 3 {
             if a != 0. {
                 e.composition_base = Some(e.field.text.clone());
-                return Ok(());
+                return Ok(false);
             }
             e.composition_base = None;
         } else if kind == 0 {
@@ -180,7 +194,7 @@ impl Fields {
                 e.field = f;
             }
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -258,7 +272,8 @@ fn style(id: i32, f: &Field, out: &mut Vec<Bytes>) {
         | (if f.multiline { 3 } else { 0 })
         | (if f.options.read_only { 4 } else { 0 })
         | (if f.rtl { 16 } else { 0 })
-        | (if f.font.italic { 32 } else { 0 });
+        | (if f.font.italic { 32 } else { 0 })
+        | (if f.reports_paste { 256 } else { 0 });
     m.short(flags);
     m.int(f.options.max_length.min(i32::MAX as u32) as i32);
     m.short(f.font.weight);
@@ -288,6 +303,7 @@ mod tests {
     #[test]
     fn edit_whose_unchanged_prefix_ends_in_a_high_surrogate() {
         let mut f = Field {
+            reports_paste: false,
             reversed: false,
             options: Default::default(),
             rtl: false,

@@ -79,8 +79,8 @@ or per-user authorization.
 ## Protocol scope
 
 The [bundled client](../src/remote/client/) comes from
-[Tryanks/Fuju.Web at 06b1ccf](https://github.com/Tryanks/Fuju.Web/tree/06b1ccf7dcd7869c03a88116f372c5fd203af2e1).
-The Rust host implements the subset of protocol version 4 described here.
+[Tryanks/Fuju.Web at 3c48cbc](https://github.com/Tryanks/Fuju.Web/tree/3c48cbc4f93962f01f99df7ca7e29bebb711ed0d).
+The Rust host implements the subset of protocol version 5 described here.
 It serves a single window surface per page. In-tree overlays use that same
 surface. Native fields receive the same transforms and clips as painted text. The
 page can request fullscreen on the browser host. The browser decides

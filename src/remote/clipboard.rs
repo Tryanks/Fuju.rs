@@ -80,6 +80,25 @@ impl Clipboard {
         out.push(msg);
     }
 
+    pub fn write_png(
+        &mut self,
+        app: &mut App,
+        mut png: Vec<u8>,
+        reply: Reply<bool>,
+        out: &mut Vec<Bytes>,
+    ) {
+        if self.pending.len() == MAX_REQUESTS
+            || png.len() > LIMIT * 2
+            || !png.starts_with(b"\x89PNG\r\n\x1a\n")
+        {
+            reply.resolve(app, false);
+            return;
+        }
+        let mut msg = Bytes::message(58, self.begin(Destination::Write(reply)));
+        msg.0.append(&mut png);
+        out.push(msg);
+    }
+
     pub fn answer(
         &mut self,
         app: &mut App,

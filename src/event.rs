@@ -98,6 +98,8 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
     pub options: crate::FieldOptions,
+    /// Report paste intentions to the application before inserting text.
+    pub reports_paste: bool,
     pub line_height: f32,
     pub align: crate::TextAlign,
     pub rtl: bool,

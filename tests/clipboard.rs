@@ -99,3 +99,31 @@ fn a_reply_cannot_write_into_a_replacement_scope() {
     assert!(!old.resolve(&mut app, Some("late".into())));
     assert!(app.semantics().iter().any(|n| n.name == "new"));
 }
+
+#[test]
+fn paste_reaches_ancestors_before_plain_text_insertion() {
+    let mut times = None;
+    let mut app = App::new(|ui| {
+        let draft = ui.state(String::new());
+        let count = ui.state(0);
+        times = Some(count);
+        ui.column(|ui| {
+            ui.text_field(draft).test_id("draft").on_paste(|_| false);
+        })
+        .on_paste(move |cx| {
+            count.update(cx, |v| *v += 1);
+            true
+        });
+        ui.text_field(draft).test_id("other");
+    });
+    let draft = app.find("draft").unwrap();
+    let other = app.find("other").unwrap();
+    assert!(app.field(draft).unwrap().reports_paste);
+    assert!(!app.field(other).unwrap().reports_paste);
+    app.focus(Some(draft));
+    assert!(app.event(shortcut("v")));
+    assert!(app.event(Event::TextCommand(fuju::TextCommand::Paste)));
+    app.focus(Some(other));
+    assert!(!app.event(shortcut("v")));
+    assert_eq!(app.peek(|rx| times.unwrap().get(rx)), 2);
+}

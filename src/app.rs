@@ -256,7 +256,7 @@ impl App {
             }
             if !after
                 && native
-                && let Some(field) = n.field()
+                && let Some(field) = tree.field(id)
             {
                 target.field(id, &field)
             }
@@ -301,7 +301,7 @@ impl App {
         self.focus
     }
     pub fn field(&self, id: NodeId) -> Option<Field> {
-        self.tree.borrow().nodes.get(id)?.field()
+        self.tree.borrow().field(id)
     }
     pub fn edit(&mut self, id: NodeId, text: String, selection: Range<usize>) -> bool {
         self.flush();
@@ -356,10 +356,21 @@ impl App {
         Some(n.world.bounds(r))
     }
 }
+impl Tree {
+    fn field(&self, id: NodeId) -> Option<Field> {
+        let node = self.nodes.get(id)?;
+        node.editor.as_ref()?;
+        let reports_paste = std::iter::successors(Some(node), |n| n.parent.map(|p| &self.nodes[p]))
+            .any(|n| n.watches_paste);
+        node.field(reports_paste)
+    }
+}
+
 impl Node {
-    fn field(&self) -> Option<Field> {
+    fn field(&self, reports_paste: bool) -> Option<Field> {
         let e = self.editor.as_ref()?;
         Some(Field {
+            reports_paste,
             disabled: !self.effective_enabled,
             clip: self.viewport,
             clips: self.clips.clone(),

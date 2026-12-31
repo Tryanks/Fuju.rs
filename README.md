@@ -2,7 +2,7 @@
 
 Fuju is a retained UI core for Rust applications. Build each branch once with ordinary Rust functions. Bind a property to state and Fuju updates just that property when its inputs change. Applications supply their own controls, visual design and domain model.
 
-This is an independent Rust implementation informed by [Fuju](https://github.com/eimsound/Fuju/tree/55f6b4e5) and the [Fuju.Web DOM client](https://github.com/Tryanks/Fuju.Web/tree/06b1ccf). It builds with Cargo. The repository contains its own shaders, native platform glue and browser assets.
+This is an independent Rust implementation informed by [Fuju](https://github.com/eimsound/Fuju/tree/55f6b4e5) and the [Fuju.Web DOM client](https://github.com/Tryanks/Fuju.Web/tree/3c48cbc). It builds with Cargo. The repository contains its own shaders, native platform glue and browser assets.
 
 ## Run the examples
 
@@ -55,7 +55,7 @@ The draft belongs to the open branch. To keep the draft when the branch closes, 
 | --- | --- |
 | `--no-default-features` | Headless `App`, reactive runtime, layout, editing, input, semantics and custom drawing targets |
 | `native` (default) | Window host, platform rendering, font measurement, image decoding and accessibility adapter |
-| `remote-web` | HTTP and WebSocket host with the Fuju.Web v4 JavaScript client. Layout and application code run on the server. |
+| `remote-web` | HTTP and WebSocket host with the Fuju.Web v5 JavaScript client. Layout and application code run on the server. |
 | `webview` | Native child web content. Includes `native`. |
 | `svg` | SVG rasterization with `Image::svg` |
 
@@ -79,6 +79,6 @@ Use `cargo doc --all-features --no-deps --open` for the API on your platform. Ru
 
 ## Scope
 
-This is an early core with its own API. It does not aim for source compatibility with the C# framework. It provides a text field, focus and activation, scrolling, popups, virtualization, animation and custom elements. Style systems and application controls live in the application. Some host capabilities differ. Native scenes redraw the presentation target in full, remote sessions implement a subset of the v4 protocol, and child WebViews require macOS, iOS, Windows, Linux (X11 and Wayland) or an Android app with the WebView companion. The mobile shells and distribution packaging belong to the host application.
+This is an early core with its own API. It does not aim for source compatibility with the C# framework. It provides a text field, focus and activation, scrolling, popups, virtualization, animation and custom elements. Style systems and application controls live in the application. Some host capabilities differ. Native scenes redraw the presentation target in full, remote sessions implement a subset of the v5 protocol, and child WebViews require macOS, iOS, Windows, Linux (X11 and Wayland) or an Android app with the WebView companion. The mobile shells and distribution packaging belong to the host application.
 
 Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

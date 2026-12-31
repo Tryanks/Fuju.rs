@@ -1,4 +1,4 @@
-//! Serve a Rust UI with the Tryanks.Fuju.Web v4 DOM client. No WebAssembly,
+//! Serve a Rust UI with the Tryanks.Fuju.Web v5 DOM client. No WebAssembly,
 //! graphics device or native window is needed. The server lays out the tree
 //! with its installed fonts. The browser paints spans and owns text composition.
 //!
@@ -309,9 +309,13 @@ impl Session {
             }
             Input::Callback(c) => {
                 if c.slot == 19 {
-                    self.dom
+                    if self
+                        .dom
                         .fields
-                        .report(&mut self.app, &c, &mut self.dom.messages)?;
+                        .report(&mut self.app, &c, &mut self.dom.messages)?
+                    {
+                        self.paste();
+                    }
                     self.request();
                 } else if !matches!(c.slot, 0..=6 | 10 | 13..=16 | 20) {
                     return Ok(true);
@@ -338,6 +342,20 @@ impl Session {
         Ok(true)
     }
 
+    fn paste(&mut self) {
+        if !self
+            .app
+            .event(Event::TextCommand(crate::TextCommand::Paste))
+        {
+            self.clipboard.read(
+                &mut self.app,
+                crate::ClipboardFormat::Text,
+                None,
+                &mut self.dom.messages,
+            );
+        }
+    }
+
     fn apply_requests(&mut self) {
         use crate::WindowRequest;
         for request in self.app.take_window_requests() {
@@ -345,6 +363,10 @@ impl Session {
                 WindowRequest::ReadClipboard { format, reply } => {
                     self.clipboard
                         .read(&mut self.app, format, Some(reply), &mut self.dom.messages)
+                }
+                WindowRequest::WriteClipboardPng { png, reply } => {
+                    self.clipboard
+                        .write_png(&mut self.app, png, reply, &mut self.dom.messages);
                 }
                 WindowRequest::WriteClipboard { text, html, reply } => {
                     self.clipboard
@@ -529,6 +551,10 @@ impl Session {
                 let text = String::from_utf16_lossy(&c.strings[0]);
                 match a[1] as i32 {
                     0 => Event::Text(text),
+                    4 => {
+                        self.paste();
+                        return Ok(true);
+                    }
                     1 | 3 => Event::Preedit {
                         text: String::new(),
                         selection: None,

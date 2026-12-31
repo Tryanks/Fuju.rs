@@ -83,6 +83,10 @@ pub enum WindowRequest {
         format: ClipboardFormat,
         reply: Reply<Option<String>>,
     },
+    WriteClipboardPng {
+        png: Vec<u8>,
+        reply: Reply<bool>,
+    },
     WriteClipboard {
         text: String,
         html: Option<String>,
@@ -149,6 +153,17 @@ impl WindowHandle {
                 reply,
             },
         );
+    }
+    /// Offer an encoded PNG. Reports false if the host cannot place
+    /// images on this clipboard or the browser refuses the write.
+    pub fn write_clipboard_png(
+        self,
+        cx: &mut Cx,
+        png: Vec<u8>,
+        done: impl FnOnce(&mut Cx, bool) + 'static,
+    ) {
+        let reply = cx.reply(done);
+        self.request(cx, WindowRequest::WriteClipboardPng { png, reply });
     }
     pub fn read_clipboard(
         self,

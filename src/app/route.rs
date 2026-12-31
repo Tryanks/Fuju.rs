@@ -567,7 +567,10 @@ impl App {
         write: impl FnOnce(String) -> bool,
     ) -> bool {
         self.flush();
-        let handled = self.dispatch(event);
+        let paste = matches!(&event, Event::Key { key, modifiers, down: true, .. }
+            if self.editing_convention().command(key, *modifiers) == Some(TextCommand::Paste));
+        let handled =
+            self.dispatch(event) || paste && self.dispatch(Event::TextCommand(TextCommand::Paste));
         if let Some((id, op)) = self.transfer.take() {
             // No tree or runtime borrow crosses the platform call. Dispatch
             // stopped at the editor and structural updates are still queued.

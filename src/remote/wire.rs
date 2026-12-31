@@ -1,10 +1,10 @@
-//! Tryanks.Fuju.Web RemoteProtocol v4. Integers and code units are little endian.
+//! Tryanks.Fuju.Web RemoteProtocol v5. Integers and code units are little endian.
 //! The frame has its own string table. Other messages carry inline UTF-16.
 use crate::{Color, Font, Rect, Size};
 use std::io;
 
 pub(super) const WINDOW: i32 = 1;
-pub(super) const VERSION: u16 = 4;
+pub(super) const VERSION: u16 = 5;
 
 #[derive(Default)]
 pub(super) struct Bytes(pub Vec<u8>);

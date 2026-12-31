@@ -148,3 +148,19 @@ Apple and Windows use the same system decoders as ordinary images. Linux
 adds the primary selection and returns an encoded PNG for an image.
 iOS accepts PNG and can read encoded and decoded images. Android plain
 text reads never follow another application's content URI.
+
+### Taking over a paste
+
+Attach `on_paste` to a field or its container. A handled shortcut takes
+precedence. Otherwise the focused node gets the first chance, followed by
+its parents. Return `true` to read clipboard data and handle the result
+yourself, or `false` to let the next handler try. The default inserts plain
+text into the editor. A menu can send the same intent with
+`Event::TextCommand(TextCommand::Paste)` and supply `Event::Paste(text)`
+if nobody accepts it. The browser uses this route for a native field with
+a paste handler, including pastes made from its context menu.
+
+Use `window.write_clipboard_png(cx, png, done)` to offer encoded PNG
+bytes. The callback receives the host's result. The Android activity
+currently returns false. A browser may require a secure context and a user
+gesture, and accepts at most 16 MiB per image through this interface.

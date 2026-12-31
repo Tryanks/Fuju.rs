@@ -58,7 +58,7 @@ fn browser_handshake_first_frame_and_reset_after_refusal() {
     let (mut ws, _) = tungstenite::client(request, stream).unwrap();
     let hello = handshake();
     ws.send(Message::binary(hello)).unwrap();
-    assert_eq!(receive(&mut ws, 1), [1, 4, 0, 0, 0]);
+    assert_eq!(receive(&mut ws, 1), [1, 5, 0, 0, 0]);
     receive(&mut ws, 2);
     receive(&mut ws, 4);
     let mut tick = vec![2, 0, 2];
@@ -233,7 +233,7 @@ fn interleaved_clipboard_replies_keep_their_owner_and_split_utf16() {
 }
 
 fn handshake() -> Vec<u8> {
-    let mut hello = vec![1, 4, 0, 0, 0, 0, 0];
+    let mut hello = vec![1, 5, 0, 0, 0, 0, 0];
     for n in [400f64, 200., 800., 400., 2.] {
         hello.extend(n.to_le_bytes());
     }
@@ -273,4 +273,56 @@ fn an_embedded_host_can_drop_a_failed_page_without_stopping_its_neighbor() {
         .unwrap();
     assert!(second.is_closed());
     assert_eq!(second.take_messages().last().unwrap()[0], 11);
+}
+
+#[test]
+fn a_paste_follows_its_focused_field_across_a_model_rewrite_only() {
+    let mut page = Session::accept(
+        &handshake(),
+        "Form",
+        |ui| {
+            let value = ui.state(String::from("old"));
+            ui.column(|ui| {
+                ui.text_field(value).test_id("input").size(160., 24.);
+            })
+            .on_paste(|_| false);
+            ui.text_field(value).test_id("other").size(160., 24.);
+        },
+        || {},
+    )
+    .unwrap();
+    let id = page.app.find("input").unwrap();
+    page.app.focus(Some(id));
+    page.present();
+    let field = page.dom.fields.id(id).unwrap();
+    let style = page
+        .take_messages()
+        .into_iter()
+        .find(|m| m[0] == 21 && m[1..5] == field.to_le_bytes())
+        .unwrap();
+    assert_ne!(style[7] & 1, 0);
+    page.app.edit(id, "new".to_owned(), 0..0);
+    page.present();
+    page.take_messages();
+    let report = |n| {
+        Input::Callback(Callback {
+            slot: 19,
+            args: vec![field as f64, 4., 0., 0., 0., n, 1.],
+            strings: vec![],
+        })
+    };
+    page.dispatch(report(1.)).unwrap();
+    let requests = page.take_messages();
+    let read = requests.iter().find(|m| m[0] == 41).unwrap();
+    page.app.focus(page.app.find("other"));
+    page.dispatch(report(2.)).unwrap();
+    assert!(!page.take_messages().iter().any(|m| m[0] == 41));
+    page.dispatch(Input::Clipboard {
+        id: i32::from_le_bytes(read[1..5].try_into().unwrap()),
+        status: 1,
+        last: true,
+        units: "late".encode_utf16().collect(),
+    })
+    .unwrap();
+    assert_eq!(page.app.field(id).unwrap().text, "new");
 }

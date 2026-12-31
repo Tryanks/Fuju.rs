@@ -201,6 +201,7 @@ pub(crate) struct Node {
     pub drag_source: Option<crate::app::DragSource>,
     pub events: Vec<Handler>,
     pub watches_outside: bool,
+    pub watches_paste: bool,
     pub capture: Vec<Handler>,
     pub clickable: bool,
     pub pressed: bool,
@@ -335,6 +336,7 @@ impl Tree {
             drag_source: None,
             events: vec![],
             watches_outside: false,
+            watches_paste: false,
             capture: vec![],
             clickable: false,
             pressed: false,
@@ -1015,6 +1017,16 @@ impl View<'_> {
     }
     pub fn placeholder(self, s: impl Into<String>) -> Self {
         self.modify(|n| n.placeholder = s.into())
+    }
+    /// Receive paste commands from this node and its descendants, including
+    /// the browser's own menu in a native field. Return true to take over
+    /// (for example to read files), false to continue toward the default
+    /// text insertion. Keyboard shortcuts get the first chance to handle it.
+    pub fn on_paste(self, mut f: impl FnMut(&mut Cx) -> bool + 'static) -> Self {
+        self.modify(|n| n.watches_paste = true)
+            .on_event(move |cx, event| {
+                matches!(event, Event::TextCommand(TextCommand::Paste)) && f(cx)
+            })
     }
     pub fn on_event(self, f: impl FnMut(&mut Cx, &Event) -> bool + 'static) -> Self {
         self.modify(|n| n.events.push(Box::new(f)))
