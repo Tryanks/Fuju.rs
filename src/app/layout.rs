@@ -143,11 +143,12 @@ impl Node {
                 shadow,
             });
         }
-        let over = if self.pressed { self.active } else { None }.or(if self.hover {
-            self.hot
+        let over = if self.input.pressed {
+            self.active
         } else {
             None
-        });
+        }
+        .or(if self.input.hovered { self.hot } else { None });
         let mut color = over.unwrap_or(self.bg);
         if let Some(gradient) = &self.gradient
             && over.is_none()
@@ -392,17 +393,10 @@ impl Tree {
         self.structure = false;
         self.layout_dirty = false;
     }
-    // A structural fragment owns a scope but has no layout box. A custom
-    // layout can place its flattened children without visiting the fragment.
     fn layout_parent(&self, id: NodeId) -> Option<&Node> {
-        let mut parent = self.nodes[id].parent;
-        while let Some(node) = parent.map(|id| &self.nodes[id]) {
-            if !node.fragment {
-                return Some(node);
-            }
-            parent = node.parent;
-        }
-        None
+        self.nodes[id]
+            .parent
+            .map(|parent| &self.nodes[self.containing_box(parent)])
     }
 
     pub(super) fn place_all(&mut self, fonts: &dyn TextSystem, size: Size) {

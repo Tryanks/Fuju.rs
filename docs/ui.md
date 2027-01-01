@@ -153,6 +153,25 @@ fn preview(ui: &mut Ui) {
 }
 ```
 
+Inside a container, `ui.parent()` exposes its interaction, geometry and
+target. This works inside `show` and `each` too. The handles belong to the
+nearest layout box, so a late child can use the current hover state directly.
+Add handlers to the container's returned view.
+
+```rust
+use fuju::prelude::*;
+
+fn file_row(ui: &mut Ui, name: &str, remove: impl FnMut(&mut Cx) + 'static) {
+    ui.row(|ui| {
+        let row = ui.parent().interaction();
+        ui.text(name).grow();
+        ui.text("Delete")
+            .visible(row.select(|s| s.hovered || s.focus_within))
+            .on_activate(remove);
+    }).focusable();
+}
+```
+
 Positive `tab_index` values precede ordinary tab stops, in ascending order. Negative values keep a surface programmatically focusable and skip it on Tab. `interaction()` also reports focus within the subtree and whether to show a keyboard focus ring.
 
 Use `on_shortcut` for key combinations. Register handlers on `ui.root()` during window construction for events that also apply without a focused child. `Target::action` queues a typed action starting at a particular node without changing keyboard focus. For a menu command, register `on_action::<MyAction>` and send a value through `App::action`. It visits handlers on the focused path until one consumes it. Pointer, keyboard and menu handlers can call the same model methods.

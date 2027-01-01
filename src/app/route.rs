@@ -404,18 +404,17 @@ impl App {
         let within = self.window_focused && self.path(self.focus).contains(&id);
         let mut t = self.tree.borrow_mut();
         let Some(n) = t.nodes.get_mut(id) else { return };
-        n.pressed = self.pressed == Some(id);
+        // A child can start observing its parent after the pointer entered.
+        // Retain the current state even before anyone subscribes.
+        n.input = Interaction {
+            hovered: n.input.hovered,
+            pressed: self.pressed == Some(id),
+            focused: self.window_focused && self.focus == Some(id),
+            focus_within: within,
+            focus_visible: self.pointer.keyboard && self.window_focused && self.focus == Some(id),
+        };
         if let Some(state) = n.interaction {
-            let value = Interaction {
-                hovered: n.hover,
-                pressed: n.pressed,
-                focused: self.window_focused && self.focus == Some(id),
-                focus_within: within,
-                focus_visible: self.pointer.keyboard
-                    && self.window_focused
-                    && self.focus == Some(id),
-            };
-            self.rt.run(n.scope, |cx| state.set(cx, value));
+            self.rt.run(n.scope, |cx| state.set(cx, n.input));
         }
         if n.hot.is_some() || n.active.is_some() || n.editor.is_some() {
             t.change(id, false)
@@ -609,7 +608,7 @@ impl App {
                 let Some(n) = tree.nodes.get_mut(id) else {
                     continue;
                 };
-                n.hover = value;
+                n.input.hovered = value;
                 drop(tree);
                 self.interaction(id);
                 self.send(id, &Event::Hover(value), false);

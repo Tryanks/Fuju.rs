@@ -1351,3 +1351,54 @@ fn queued_host_work_cannot_reenter_an_app_after_a_panicking_callback() {
     assert!(app.snapshot().items.is_empty());
     assert!(app.allow_close());
 }
+
+#[test]
+fn a_late_child_observes_the_live_container_through_structural_branches() {
+    let mut app = App::new(|_| {});
+    let (rows, open) = app.mount(|ui| {
+        let rows = ui.keyed::<i32, ()>();
+        let open = ui.state(false);
+        ui.row(|ui| {
+            ui.text("label").height(24.);
+            ui.show(open, move |ui| {
+                ui.each(rows, |ui, _, _| {
+                    let mut row = ui.parent();
+                    let over = row.interaction();
+                    let geometry = row.geometry();
+                    let target = row.target();
+                    ui.show(over.select(|s| s.hovered), move |ui| {
+                        ui.text(geometry.select(|g| format!("{}", g.size.width)))
+                            .test_id("more")
+                            .on_activate(move |cx| target.focus(cx));
+                    });
+                });
+            });
+        })
+        .size(200., 40.)
+        .focusable()
+        .test_id("row");
+        (rows, open)
+    });
+    app.event(Event::PointerMove(Point::new(10., 10.)));
+    app.update(|cx| {
+        rows.insert(cx, 1, ());
+        open.set(cx, true);
+    });
+    let more = app.find("more").unwrap();
+    assert!(
+        app.semantics()
+            .iter()
+            .any(|s| s.id == more && s.name == "200")
+    );
+    assert!(app.activate(more));
+    assert_eq!(app.focused(), app.find("row"));
+    app.update(|cx| open.set(cx, false));
+    assert!(app.find("more").is_none());
+    app.event(Event::PointerLeave);
+    app.update(|cx| open.set(cx, true));
+    assert!(app.find("more").is_none());
+    app.event(Event::PointerMove(Point::new(10., 10.)));
+    assert!(app.find("more").is_some());
+    app.event(Event::PointerLeave);
+    assert!(app.find("more").is_none());
+}

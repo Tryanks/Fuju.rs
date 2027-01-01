@@ -224,8 +224,7 @@ pub(crate) struct Node {
     pub watches_paste: bool,
     pub capture: Vec<Handler>,
     pub clickable: bool,
-    pub pressed: bool,
-    pub hover: bool,
+    pub input: Interaction,
     pub skip_input: bool,
     pub pointer_events: PointerEvents,
     pub cursor: Option<Cursor>,
@@ -378,8 +377,7 @@ impl Tree {
             watches_paste: false,
             capture: vec![],
             clickable: false,
-            pressed: false,
-            hover: false,
+            input: Interaction::default(),
             skip_input: Default::default(),
             pointer_events: Default::default(),
             cursor: Default::default(),
@@ -451,6 +449,14 @@ impl Tree {
         self.structure = true;
         self.changed = true;
         self.layout_dirty = true;
+        id
+    }
+    // Structural fragments own scopes but do not participate in layout,
+    // hit testing or focus. Both popups and child builders see the same box.
+    pub(crate) fn containing_box(&self, mut id: NodeId) -> NodeId {
+        while self.nodes[id].fragment {
+            id = self.nodes[id].parent.expect("a fragment has a parent");
+        }
         id
     }
     fn repaint(&mut self, id: NodeId) {
@@ -572,6 +578,21 @@ impl Ui<'_> {
         });
         v
     }
+    /// Observe the enclosing layout box while building its children.
+    /// Skips structural fragments such as [Ui::show] and [Ui::each].
+    /// At the window root this refers to the root itself.
+    pub fn parent(&mut self) -> Parent<'_> {
+        let tree = self.tree.borrow();
+        let id = tree.containing_box(self.parent);
+        Parent(View {
+            refreshed: false,
+            rt: self.rt,
+            tree: self.tree.clone(),
+            id,
+            scope: tree.nodes[id].scope,
+        })
+    }
+
     /// Register window-wide key and action handlers, including when no
     /// child is focused. Only the root builder can modify the window root.
     pub fn root(&mut self) -> View<'_> {
@@ -794,6 +815,27 @@ impl Ui<'_> {
     }
 }
 
+/// Read-only access to the layout box enclosing a child builder.
+/// Its signals belong to the container and can outlive a conditional child.
+/// Apply modifiers and handlers to the [View] returned by the container.
+pub struct Parent<'a>(View<'a>);
+
+impl Parent<'_> {
+    /// Hover, press and focus state, including focus within the container.
+    pub fn interaction(&mut self) -> Read<Interaction> {
+        self.0.interaction()
+    }
+    /// The container's latest placement, refreshed after layout.
+    pub fn geometry(&mut self) -> Read<Geometry> {
+        self.0.geometry()
+    }
+    /// Address requests such as focus or scroll to the enclosing box.
+    pub fn target(&self) -> Target {
+        self.0.target()
+    }
+}
+
+/// A mounted box. Chained modifiers apply to this box in declaration order.
 pub struct View<'a> {
     pub(crate) rt: &'a mut Runtime,
     pub(crate) tree: TreeRef,
@@ -829,9 +871,9 @@ impl View<'_> {
     }
     pub fn interaction(&mut self) -> Read<Interaction> {
         let mut t = self.tree.borrow_mut();
-        t.nodes[self.id]
-            .interaction
-            .get_or_insert_with(|| self.rt.state(self.scope, Interaction::default()))
+        let n = &mut t.nodes[self.id];
+        n.interaction
+            .get_or_insert_with(|| self.rt.state(self.scope, n.input))
             .read()
     }
     fn modify(self, f: impl FnOnce(&mut Node)) -> Self {
