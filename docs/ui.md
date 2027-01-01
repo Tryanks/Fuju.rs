@@ -391,7 +391,14 @@ to the letters, top or bottom using `InlineAlign`. Draw at
 `layout.object_rect(offset)`. A hidden or elided box has no rectangle.
 `TextGeometry::object_rect` returns the corresponding window coordinates.
 
-An application can mount children at these positions with
+Use `TextSpan::replacement(range, object)` for a token backed by ordinary
+text, such as a mention or a link. Supply disjoint UTF-8 byte ranges
+within paragraphs and update them with the text. Layout, hit testing and
+keyboard navigation treat each token as one box. Selection and clipboard
+offsets still refer to the original text. Use the start of the range to
+look up the box and draw it.
+
+An application can mount children at U+FFFC markers with
 `inline_children`. Fuju measures each child, inserts the corresponding
 span and places the view in the paragraph. For example, this application
 uses the first replacement character for an attachment.

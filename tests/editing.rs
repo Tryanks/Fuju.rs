@@ -589,3 +589,42 @@ fn placing_and_dragging_the_caret_inside_marked_text_leaves_the_commit_to_the_im
         TextSelection::new(6, 3)
     );
 }
+
+#[test]
+fn a_replaced_range_keeps_its_text_but_moves_and_deletes_as_one_unit() {
+    let source = String::from("a[@项目](project:42)b");
+    let end = source.len() - 1;
+    let token = TextSpan {
+        range: 1..end,
+        style: TextStyle {
+            object: Some(InlineObject::new(Size::new(28., 14.))),
+            ..Default::default()
+        },
+    };
+    let mut app = App::new(|ui| {
+        let value = ui.state(source.clone());
+        ui.text_field(value).spans(vec![token]).test_id("field");
+    });
+    let id = app.find("field").unwrap();
+    app.focus(Some(id));
+    app.apply_edit(id, TextEdit::Select(TextSelection::caret(end)));
+    let step = |app: &mut App, by| {
+        app.event(Event::TextCommand(TextCommand::Move { by, extend: false }));
+        app.text_input(id).unwrap().selection.cursor
+    };
+    assert_eq!(step(&mut app, Movement::Left), 1);
+    assert_eq!(step(&mut app, Movement::Forward), end);
+    assert_eq!(step(&mut app, Movement::WordStart), 1);
+    assert_eq!(step(&mut app, Movement::WordEnd), end);
+    app.apply_edit(id, TextEdit::Select(TextSelection::caret(3)));
+    app.event(Event::TextCommand(TextCommand::SelectWord));
+    assert_eq!(app.text_input(id).unwrap().selection.range(), 1..end);
+    app.apply_edit(id, TextEdit::Select(TextSelection::caret(end)));
+    app.event(Event::TextCommand(TextCommand::Delete(Movement::Backward)));
+    assert_eq!(app.field(id).unwrap().text, "ab");
+    app.apply_edit(id, TextEdit::Undo);
+    assert_eq!(app.field(id).unwrap().text, source);
+    app.apply_edit(id, TextEdit::Select(TextSelection::caret(1)));
+    app.event(Event::TextCommand(TextCommand::Delete(Movement::Forward)));
+    assert_eq!(app.field(id).unwrap().text, "ab");
+}

@@ -148,7 +148,11 @@ impl Revision {
         font: &Font,
         spans: &[TextSpan],
     ) -> bool {
-        if previous.width != self.width || previous.options != self.options {
+        if previous.width != self.width
+            || previous.options != self.options
+            || objects::Replacements::needed(&self.text, spans)
+            || objects::Replacements::needed(&previous.text, spans)
+        {
             return false;
         }
         if layout.truncated || layout.lines.len() < 2 || self.options.max_lines != usize::MAX {

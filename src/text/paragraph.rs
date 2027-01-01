@@ -249,7 +249,11 @@ impl TextLine {
             if b <= a {
                 continue;
             }
-            let (x, y) = (run.x(a), run.x(b));
+            let (x, y) = if run.style.object.is_some() {
+                (run.left, run.right())
+            } else {
+                (run.x(a), run.x(b))
+            };
             let r = Rect::new(x.min(y), self.top, (x - y).abs(), self.height);
             if let Some(last) = rects.last_mut()
                 && (last.right() - r.x).abs() < 0.0001
@@ -297,6 +301,12 @@ impl TextLayout {
         } else {
             f32::INFINITY
         };
+        let source = text;
+        let replacements = objects::Replacements::needed(source, spans)
+            .then(|| objects::Replacements::new(source, spans));
+        let (text, spans) = replacements
+            .as_ref()
+            .map_or((text, spans), |r| (r.text.as_str(), r.spans.as_slice()));
         let mut result = Self::default();
         let mut styles = SpanSweep::new(spans, text, 0..text.len());
         let mut start = 0;
@@ -308,6 +318,9 @@ impl TextLayout {
             let p = Paragraph::new(system, &text[start..end], start, font, options, &mut styles);
             p.layout(&mut result, width, skip > 0);
             start = end + skip;
+        }
+        if let Some(r) = replacements {
+            r.restore(&mut result, source);
         }
         result
     }

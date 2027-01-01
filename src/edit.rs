@@ -144,6 +144,19 @@ impl Editor {
             affinity: self.affinity,
         }
     }
+    fn displayed_word(
+        &self,
+        layout: &TextLayout,
+        offset: usize,
+        point: Option<Point>,
+    ) -> Range<usize> {
+        let at = point
+            .and_then(|p| layout.character_at(p + self.offset))
+            .unwrap_or(offset);
+        TextBoundaries(self.text())
+            .object(layout, at)
+            .unwrap_or_else(|| self.word(offset))
+    }
     fn go_hit(&mut self, hit: TextHit, extend: bool) {
         if let Some(c) = &self.composition {
             // Hit offsets address the displayed buffer, including marked text.
@@ -264,7 +277,8 @@ impl Editor {
                 if clicks >= 3 {
                     self.apply(&TextEdit::SelectLine(hit.offset));
                 } else if clicks == 2 {
-                    self.apply(&TextEdit::SelectWord(hit.offset));
+                    let word = self.displayed_word(layout, hit.offset, Some(*position));
+                    self.select(word.start, word.end);
                 } else {
                     self.go_hit(hit, modifiers.shift);
                 }
@@ -281,7 +295,7 @@ impl Editor {
                     let r = if clicks >= 3 {
                         self.line(hit.offset)
                     } else {
-                        self.word(hit.offset)
+                        self.displayed_word(layout, hit.offset, Some(*p))
                     };
                     if r.start < base.start {
                         self.select(base.end, r.start);
