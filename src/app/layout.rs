@@ -374,6 +374,16 @@ impl Tree {
             n.layout.visible = true;
             let size = Size::new(l.size.width, l.size.height);
             world = world * Affine::translate(l.location.x, l.location.y) * n.transform;
+            if let Some(adjust) = &n.adjust {
+                let mut arranged = Arrangement {
+                    size,
+                    transform: world,
+                    clip,
+                };
+                adjust(&mut arranged);
+                world = arranged.transform;
+                clip = clip.intersection(arranged.clip);
+            }
             n.world = world;
             n.bounds = world.bounds(size.into());
             n.viewport = n.bounds.intersection(clip);

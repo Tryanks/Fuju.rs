@@ -11,6 +11,8 @@ mod engine;
 pub use engine::LayoutChildren;
 pub(crate) use engine::LayoutNode;
 mod drag;
+mod geometry;
+pub use geometry::*;
 mod gestures;
 pub(crate) use drag::DragSource;
 pub use drag::{DragData, DragPhase};
@@ -200,17 +202,10 @@ impl App {
                 changed |= self.rt.run(n.scope, |cx| state.set(cx, n.text_geometry()));
             }
             if let Some(signal) = n.geometry {
-                let geometry = if n.layout.visible {
-                    Geometry {
-                        bounds: n.bounds,
-                        visible: n.viewport,
-                        scroll: n.scroll,
-                        max_scroll: n.scroll_max,
-                    }
-                } else {
-                    Geometry::default()
-                };
-                changed |= self.rt.run(n.scope, |cx| signal.set(cx, geometry));
+                changed |= self.rt.run(n.scope, |cx| signal.set(cx, n.geometry()));
+            }
+            if let Some(signal) = n.child_geometry {
+                changed |= t.publish_children(&mut self.rt, id, signal);
             }
         }
         changed

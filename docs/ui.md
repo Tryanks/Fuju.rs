@@ -22,7 +22,29 @@ fn search(ui: &mut Ui) {
 }
 ```
 
-A target can also request `blur`, `reveal` or `scroll_to`. For a live layout readout call `geometry()` on a mutable view. Its read handle publishes the arranged bounds, visible rectangle, scroll position and maximum offset. It starts with zero geometry. Avoid feeding values back into their own measurement.
+A target can also request `blur`, `reveal` or `scroll_to`. For a live layout readout call `geometry()` on a mutable view. Its read handle publishes the final transform, local content box, window bounds, clip, visible rectangle, scroll position and maximum offset. `arranged` starts false and returns to false while hidden. `local(point)` converts a point from the window, including during a drag outside the view. `content_to_window(point)` also accounts for padding and scroll.
+
+Use `child_geometry()` on a container when the number of children changes. Each entry gives a view ID, its unscrolled layout box relative to the parent and its final geometry. Only arranged children appear, in declaration order. An offscreen child still has a layout box. Conditional branches and keyed groups contribute their direct children. Popups have separate placement. Avoid feeding geometry back into the same measurement.
+
+### Adjusting placement
+
+`place` and `place_with` run after layout, before the host computes clipping, hits and drawing. They can move a whole subtree or narrow its window clip. For example, a swipe can reveal a fraction of a panel of unknown width.
+
+```rust
+use fuju::prelude::*;
+
+fn panel(ui: &mut Ui, fraction: Read<f32>) {
+    ui.column(|ui| {
+        ui.text("Inspector");
+    }).place_with(fraction, |at, amount: &f32| {
+        let bounds = at.bounds();
+        at.clip = at.clip.intersection(bounds);
+        at.translate(Point::new((amount - 1.) * bounds.width, 0.));
+    });
+}
+```
+
+These functions may run several times in a frame. They use current inputs without advancing time or assigning state. Adjustments run in declaration order. Ancestor clips always apply. Use `Ui::effect` with geometry for notifications and `Ui::after_frame` for work after drawing.
 
 ## Input
 

@@ -173,6 +173,7 @@ impl<F: Fn(&mut Canvas<'_>) + 'static> Element for Painted<F> {
 
 pub(crate) type TreeRef = Rc<RefCell<Tree>>;
 pub(crate) type Handler = Box<dyn FnMut(&mut Cx, &Event) -> bool>;
+type Adjustment = Box<dyn Fn(&mut Arrangement)>;
 pub(crate) struct Node {
     #[cfg(all(feature = "composition", not(target_os = "android")))]
     pub native_layer: Option<crate::native::composition::Factory>,
@@ -262,6 +263,8 @@ pub(crate) struct Node {
     pub painted_as_field: bool,
     pub interaction: Option<State<Interaction>>,
     pub geometry: Option<State<Geometry>>,
+    pub child_geometry: Option<State<Rc<[ChildGeometry]>>>,
+    pub adjust: Option<Adjustment>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Interaction {
@@ -401,6 +404,8 @@ impl Tree {
             painted_as_field: false,
             interaction: None,
             geometry: None,
+            child_geometry: None,
+            adjust: None,
         });
         if let Some(parent) = parent {
             self.nodes[parent].children.push(id)
@@ -1096,14 +1101,6 @@ mod shortcuts;
 use shortcuts::{ActionHandler, Binding, CapturedKey};
 
 /// Last arranged window-space rectangles and logical scroll offsets.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Geometry {
-    pub bounds: Rect,
-    pub visible: Rect,
-    pub scroll: Point,
-    pub max_scroll: Point,
-}
-
 pub(crate) enum Request {
     Window(WindowRequest),
     Focus(NodeId),
@@ -1162,13 +1159,5 @@ impl View<'_> {
             id: self.id,
             requests: self.tree.borrow().requests,
         }
-    }
-    /// Publishes after layout. Avoid feeding the result into its own measurement.
-    pub fn geometry(&mut self) -> Read<Geometry> {
-        let mut t = self.tree.borrow_mut();
-        t.nodes[self.id]
-            .geometry
-            .get_or_insert_with(|| self.rt.state(self.scope, Geometry::default()))
-            .read()
     }
 }

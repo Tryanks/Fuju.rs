@@ -563,3 +563,61 @@ fn custom_layout_inherits_clips_and_input_through_conditional_children() {
     app.update(|cx| mode.unwrap().set(cx, PointerEvents::None));
     assert_ne!(app.hit_test(center), Some(child));
 }
+
+#[test]
+fn adjusted_children_publish_unscrolled_boxes_and_final_hit_positions() {
+    let paints = Rc::new(Cell::new(0));
+    let mut controls = None;
+    let mut app = App::new(|ui| {
+        let extra = ui.state(false);
+        let left = ui.state(8.25);
+        let mut port = ui
+            .scroll(|ui| {
+                ui.show(extra, |ui| {
+                    ui.text("prefix").height(8.);
+                });
+                let paints = paints.clone();
+                ui.canvas(move |c| {
+                    paints.set(paints.get() + 1);
+                    c.fill(c.size.into(), Color::WHITE, 0.);
+                })
+                .test_id("note")
+                .size(40., 90.)
+                .place_with(left, |a, dx: &f32| {
+                    a.translate(Point::new(*dx, 0.));
+                    a.clip = a.clip.intersection(Rect::new(*dx, 0., 32., 104.));
+                })
+                .place(|a| a.translate(Point::new(4., 0.)));
+            })
+            .size(80., 60.)
+            .transform(Affine::scale(1.5, 1.5));
+        controls = Some((port.id(), port.child_geometry(), left, extra));
+    });
+    let (port, children, left, extra) = controls.unwrap();
+    app.scene();
+    let id = app.find("note").unwrap();
+    let first = app.peek(|rx| children.cloned(rx));
+    assert_eq!(first[0].id, id);
+    assert_eq!(first[0].geometry.bounds, Rect::new(12.25, 0., 60., 135.));
+    assert_eq!(first[0].geometry.visible, Rect::new(12.25, 0., 28., 90.));
+    app.scroll_to(port, Point::new(0., 10.5));
+    app.update(|cx| left.set(cx, 16.75));
+    let scene = app.scene();
+    let next = app.peek(|rx| children.cloned(rx));
+    assert_eq!(first[0].layout, next[0].layout);
+    assert_eq!(next[0].geometry.bounds, Rect::new(20.75, -15.75, 60., 135.));
+    assert_eq!(next[0].geometry, app.geometry(id).unwrap());
+    let p = Point::new(26.75, 5.25);
+    assert_eq!(app.hit_test(p), Some(id));
+    let local = next[0].geometry.local(p).unwrap();
+    assert!((local.x - 4.).abs() < 1e-5 && (local.y - 14.).abs() < 1e-5);
+    assert_ne!(app.hit_test(Point::new(49., 1.)), Some(id));
+    assert_eq!(scene.items[0].transform, next[0].geometry.transform);
+    assert_eq!(paints.get(), 1);
+    app.update(|cx| extra.set(cx, true));
+    let mut last = app.child_geometry(port).unwrap();
+    assert_eq!(last.len(), 2);
+    assert_eq!(last.pop().unwrap().layout.y, 8.);
+    app.update(|cx| extra.set(cx, false));
+    assert_eq!(app.peek(|rx| children.cloned(rx)), next);
+}
