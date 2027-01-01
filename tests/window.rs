@@ -621,3 +621,24 @@ fn adjusted_children_publish_unscrolled_boxes_and_final_hit_positions() {
     app.update(|cx| extra.set(cx, false));
     assert_eq!(app.peek(|rx| children.cloned(rx)), next);
 }
+
+#[test]
+fn measuring_for_input_and_taking_a_snapshot_do_not_repeat_settled_placement() {
+    let placements = Rc::new(Cell::new(0));
+    let mut app = App::new(|ui| {
+        let count = placements.clone();
+        let mut v = ui
+            .column(|_| {})
+            .size(83., 41.)
+            .place(move |_| count.set(count.get() + 1));
+        v.geometry();
+    });
+    app.flush();
+    assert!(app.needs_frame());
+    app.flush();
+    app.snapshot();
+    assert!(app.needs_frame());
+    app.scene();
+    assert!(!app.needs_frame());
+    assert_eq!(placements.get(), 1);
+}

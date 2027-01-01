@@ -40,7 +40,8 @@ pub struct App {
     clipboard: Option<String>,
     transfer: Option<(NodeId, edit::Transfer)>,
     focus_stack: Vec<(NodeId, Option<NodeId>)>,
-    retry_layout: bool,
+    // Layout can settle long before the host is ready to present it.
+    redraw_pending: bool,
     clear: Color,
     window_focused: bool,
 }
@@ -84,7 +85,7 @@ impl App {
             clipboard: None,
             transfer: None,
             focus_stack: vec![],
-            retry_layout: false,
+            redraw_pending: false,
             clear: Color::WHITE,
             window_focused: true,
         }
@@ -141,7 +142,7 @@ impl App {
     }
     /// Next timer deadline, or zero when this window needs a frame now.
     pub fn next_wake(&self) -> Option<std::time::Duration> {
-        if self.tree.borrow().changed || self.has_window_requests() {
+        if self.redraw_pending || self.tree.borrow().changed || self.has_window_requests() {
             Some(std::time::Duration::ZERO)
         } else {
             self.rt.next_wake()
@@ -157,35 +158,46 @@ impl App {
     }
     fn layout(&mut self) {
         let mut t = self.tree.borrow_mut();
+        self.redraw_pending = true;
+        t.changed = false;
         if t.layout_dirty || t.structure {
             t.compute(self.fonts.as_ref(), self.size);
         }
         t.place_all(self.fonts.as_ref(), self.size);
     }
     pub fn flush(&mut self) {
+        let mut settling = false;
         for _ in 0..32 {
             self.rt.flush();
-            if !self.tree.borrow().changed && !self.has_requests() {
+            if self.tree.borrow().changed {
+                self.layout();
+                settling = true;
+                if ui::refresh_lists(&mut self.rt, &self.tree) {
+                    continue;
+                }
+            } else if !settling && !self.has_requests() {
                 return;
             }
-            self.layout();
-            if ui::refresh_lists(&mut self.rt, &self.tree)
-                || self.sync_overlays()
+            // Focus, scroll and host callbacks can queue writes without
+            // moving any node. Finish publication even in that case.
+            if self.sync_overlays()
                 || self.release_inactive_targets()
                 || self.deliver_requests()
                 || self.report_scroll()
-                || self.publish_geometry()
             {
                 continue;
             }
-            return;
+            if !self.publish_geometry() {
+                return;
+            }
+            settling = false;
         }
         // Last-pass virtualization may have removed nodes from the old paint order.
         // Defer further row changes, but always publish a valid layout to the host.
         self.rt.flush();
         self.layout();
         self.release_inactive_targets();
-        self.retry_layout = true;
+        self.tree.borrow_mut().changed = true;
     }
     fn publish_geometry(&mut self) -> bool {
         let t = self.tree.borrow();
@@ -213,7 +225,7 @@ impl App {
     /// Paint a primary frame and acknowledge the window's redraw request.
     pub fn paint(&mut self, target: &mut dyn PaintTarget) {
         self.paint_snapshot(target);
-        self.tree.borrow_mut().changed = std::mem::take(&mut self.retry_layout);
+        self.redraw_pending = false;
         self.rt.frame_finished();
     }
     /// Visit the current frame without acknowledging a pending window redraw.
