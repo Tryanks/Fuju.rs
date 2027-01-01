@@ -180,7 +180,7 @@ pub(crate) struct Node {
     #[cfg(feature = "webview")]
     pub webview: Option<crate::webview::Mount>,
     pub overlay: Option<Overlay>,
-    pub list: Option<list::ListState>,
+    pub list: Option<Box<list::ListState>>,
     pub parent: Option<NodeId>,
     pub children: Vec<NodeId>,
     pub layout: crate::app::LayoutNode,
@@ -221,7 +221,7 @@ pub(crate) struct Node {
     pub scroll: Point,
     pub scroll_max: Point,
     pub scroll_source: ScrollSource,
-    pub reported_scroll: Point,
+    pub reported_scroll: (f32, f64),
     pub transform: Affine,
     pub world: Affine,
     pub bounds: Rect,

@@ -355,3 +355,44 @@ fn a_variable_height_jump_lands_on_the_measured_row_and_restores_the_reading_pos
     let r = app.peek(|rx| info.with(rx, |i| i.row(11).unwrap().bounds));
     assert_eq!(r.y + r.height * 0.5, 74.);
 }
+
+#[test]
+fn a_long_document_keeps_fractional_row_origins_and_small_scroll_deltas() {
+    let mut app = App::new(|ui| {
+        let pages = ui.keyed::<usize, ()>();
+        ui.effect(
+            |_| (),
+            move |cx, ()| {
+                for i in 0..10_000 {
+                    pages.insert(cx, i, ());
+                }
+            },
+        );
+        ui.list(pages, |ui, _, _| {
+            ui.column(|_| {}).height(1024.375);
+        })
+        .gap(3.25)
+        .grow()
+        .overscan(100.)
+        .estimated_row_height(1024.375)
+        .test_id("pages");
+    });
+    app.resize(Size::new(904., 2150.), 1.5);
+    app.flush();
+    let id = app.find("pages").unwrap();
+    app.scroll_to_row(id, 9001, ListAlign::Start);
+    let top = |app: &App, index| app.list_info(id).unwrap().row(index).unwrap().bounds.y;
+    assert_eq!(top(&app, 9001), 0.);
+    assert_eq!(top(&app, 9002), 1027.625);
+    for i in 1..=8 {
+        app.event(Event::Scroll {
+            position: Point::new(10., 20.),
+            delta: Point::new(0., 0.125),
+        });
+        assert_eq!(top(&app, 9001), -(i as f32) * 0.125);
+    }
+    app.scroll_to_row(id, 9999, ListAlign::End);
+    assert_eq!(top(&app, 9999) + 1024.375, 2150.);
+    app.scene();
+    assert!(!app.needs_frame());
+}

@@ -151,7 +151,11 @@ A model that receives full snapshots can use `Keyed::reconcile` with an iterator
 
 Keep the list view's `target()` to drive it from events. `scroll_to_row` accepts an index and a `ListAlign` value. The list estimates the position, mounts the row and corrects the offset using its measured height. `Nearest` only moves the viewport when needed. `follow_tail(cx, true)` jumps to the end and enables following. Pass false to keep the current place while more rows arrive.
 
-`list_info()` returns a read handle. Its value includes the logical top row and fractional offset, the follow state, the total count and the mounted rows. Each mounted row gives its index, node ID, bounds and visible rectangle. A row in the overscan margin may have an empty visible rectangle. For a saved place in an unchanged order, use `restore_position`. To save across a reorder, store the row key with the offset and resolve its current index with `Keyed::index_of`. A mounted list maintains its own anchor during edits. Use `remeasure` when an external source such as a font service changes the intrinsic sizes of a range of rows.
+`list_info()` returns a read handle. Its value includes the logical top row and fractional offset, the follow state, the total count and the mounted rows. Each mounted row gives its index, node ID, bounds and visible rectangle. A row in the overscan margin may have an empty visible rectangle. For a saved place in an unchanged order, use `restore_position`. To save across a reorder, store the row key with the offset and resolve its current index with `Keyed::index_of`. A mounted list maintains its own anchor during edits.
+
+`ListInfo::offset` and `max_offset` use double precision. The list subtracts the scroll distance before converting mounted positions to local `f32` coordinates. This keeps short wheel movements and fractional row gaps intact even in a long document. Use `scroll_by` for relative movement and `scroll_to_row` or `restore_position` for distant jumps. The generic window geometry and absolute `scroll_to` use `f32` and can lose precision at large offsets.
+
+Use `remeasure` when an external source such as a font service changes the intrinsic sizes of a range of rows.
 
 ## Tasks and lifetimes
 

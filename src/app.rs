@@ -336,7 +336,7 @@ impl App {
         if let Some(n) = t.nodes.get_mut(id)
             && n.scrollable
         {
-            n.scroll = p;
+            n.scroll_to(p);
             n.scroll_source = ScrollSource::Program;
             t.changed = true
         }

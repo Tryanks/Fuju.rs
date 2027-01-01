@@ -204,8 +204,9 @@ impl App {
         for (id, n) in &mut t.nodes {
             if n.scrollable && n.layout.visible {
                 let source = std::mem::take(&mut n.scroll_source);
-                if n.reported_scroll != n.scroll {
-                    n.reported_scroll = n.scroll;
+                let offset = (n.scroll.x, n.vertical_scroll().0);
+                if n.reported_scroll != offset {
+                    n.reported_scroll = offset;
                     if !n.events.is_empty() || n.custom.is_some() {
                         changes.push((
                             id,
@@ -300,9 +301,10 @@ impl App {
             {
                 continue;
             }
-            let can = |p: f32, d: f32, max: f32| (d < 0. && p > 0.) || (d > 0. && p < max);
-            let x = can(n.scroll.x, delta.x, n.scroll_max.x);
-            let y = can(n.scroll.y, delta.y, n.scroll_max.y);
+            let can = |p: f64, d: f32, max: f64| (d < 0. && p > 0.) || (d > 0. && p < max);
+            let x = can(n.scroll.x.into(), delta.x, n.scroll_max.x.into());
+            let (position, limit) = n.vertical_scroll();
+            let y = can(position, delta.y, limit);
             if if vertical { y } else { x } {
                 return Some(id);
             }
@@ -679,13 +681,7 @@ impl App {
         if self.available(id) && self.in_scope(id) {
             let mut t = self.tree.borrow_mut();
             let n = &mut t.nodes[id];
-            let offset = n.scroll + delta;
-            let next = Point::new(
-                offset.x.clamp(0., n.scroll_max.x),
-                offset.y.clamp(0., n.scroll_max.y),
-            );
-            if next != n.scroll && n.user_scroll {
-                n.scroll = next;
+            if n.user_scroll && n.scroll_by(delta) != Point::ZERO {
                 n.scroll_source = ScrollSource::Touch;
                 t.changed = true;
                 return;

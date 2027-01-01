@@ -201,7 +201,7 @@ impl Ui<'_> {
             tree.borrow_mut().change(parent, true)
         });
         v.modify(|n| {
-            n.list = Some(ListState {
+            n.list = Some(Box::new(ListState {
                 options: Options {
                     estimate: 28.,
                     overscan: 112.,
@@ -211,7 +211,7 @@ impl Ui<'_> {
                 refresh: Box::new(move |rt, tree, id, opts, control| {
                     window.borrow_mut().refresh(rt, tree, id, opts, control)
                 }),
-            })
+            }))
         })
     }
 }
@@ -230,6 +230,16 @@ pub(crate) struct ListState {
     options: Options,
     pub(super) control: ListControl,
     refresh: Refresh,
+}
+
+impl ListState {
+    /// First mounted row in viewport coordinates, before padding.
+    pub(crate) fn origin_and_gap(&self) -> (f64, f64) {
+        (
+            self.control.first_top - self.control.offset,
+            self.control.gap,
+        )
+    }
 }
 
 impl View<'_> {
@@ -349,19 +359,18 @@ impl Heights {
         sum
     }
 
-    fn top(&self, i: usize) -> f32 {
-        (self.prefix(i) + i as f64 * f64::from(self.gap)) as f32
+    fn top(&self, i: usize) -> f64 {
+        self.prefix(i) + i as f64 * f64::from(self.gap)
     }
 
-    fn span(&self, start: usize, end: usize) -> f32 {
+    fn span(&self, start: usize, end: usize) -> f64 {
         if start == end {
             return 0.;
         }
-        (self.prefix(end) - self.prefix(start) + (end - start - 1) as f64 * f64::from(self.gap))
-            as f32
+        self.prefix(end) - self.prefix(start) + (end - start - 1) as f64 * f64::from(self.gap)
     }
 
-    fn index(&self, y: f32) -> usize {
+    fn index(&self, y: f64) -> usize {
         let mut index = 0;
         let mut sum = 0.;
         let mut bit = self.rows.len().next_power_of_two();
@@ -369,7 +378,7 @@ impl Heights {
             let next = index + bit;
             if next <= self.sums.len() {
                 let candidate = sum + self.sums[next - 1];
-                if (candidate + next as f64 * f64::from(self.gap)) as f32 <= y {
+                if candidate + next as f64 * f64::from(self.gap) <= y {
                     index = next;
                     sum = candidate;
                 }
@@ -389,11 +398,11 @@ struct Row<T> {
 #[derive(Clone, Copy)]
 struct Anchor {
     index: usize,
-    offset: f32,
+    offset: f64,
 }
 
 struct Position {
-    scroll: f32,
+    scroll: f64,
     at_end: bool,
 }
 
@@ -551,28 +560,26 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                 .bounds(node.viewport)
                 .intersection(node.local_size.into())
         });
-        let view = clipped.height;
+        let view = f64::from(clipped.height);
+        let overscan = f64::from(opts.overscan);
         let width = node.content_size.width;
-        let layout_max = node.scroll_max.y;
-        let pad = node.padding.y - clipped.y;
+        let pad = f64::from(node.padding.y - clipped.y);
+        let viewport = f64::from(node.content_size.height);
         let gap = node
             .style
             .gap
             .height
             .resolve_or_zero(Some(node.content_size.height), |_, _| 0.)
             .max(0.);
-        let current = node.scroll.y;
+        let current = control.offset;
         // A scroll reported by the host takes precedence over the anchor.
         // A clamp caused by the last row shrinking is not a user scroll.
-        let moved = self
-            .previous
-            .as_ref()
-            .is_some_and(|p| current != p.scroll.min(node.scroll_max.y));
+        let moved = self.previous.as_ref().is_some_and(|p| current != p.scroll);
         let keep_end = self.jump.is_none()
             && opts.follow
             && (force_end
                 || if moved {
-                    current >= node.scroll_max.y
+                    current >= control.max_offset
                 } else {
                     self.previous.as_ref().is_none_or(|p| p.at_end)
                 });
@@ -589,13 +596,13 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             self.heights
                 .measured(row.index, t.nodes[row.id].local_size.height);
         }
-        let max = (self.heights.span(0, count) - node.content_size.height).max(0.);
+        let max = (self.heights.span(0, count) - viewport).max(0.);
         let desired = if let Some(jump) = self.jump {
             let i = jump.position.index;
             let start = self.heights.top(i);
-            let end = start + self.heights.span(i, i + 1) - node.content_size.height;
+            let end = start + self.heights.span(i, i + 1) - viewport;
             match jump.align {
-                ListAlign::Start => start + jump.position.offset,
+                ListAlign::Start => start + f64::from(jump.position.offset),
                 ListAlign::Center => (start + end) * 0.5,
                 ListAlign::End => end,
                 ListAlign::Nearest => current.clamp(start.min(end), start.max(end)),
@@ -613,15 +620,15 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         let scroll = desired.clamp(0., max);
         drop(t);
 
-        let mut start = self.heights.index(scroll - pad - opts.overscan);
-        let mut end = (self.heights.index(scroll - pad + view + opts.overscan) + 1).min(count);
+        let mut start = self.heights.index(scroll - pad - overscan);
+        let mut end = (self.heights.index(scroll - pad + view + overscan) + 1).min(count);
         // A large estimate can predict only one new row per layout pass.
         // Grow a short measured range geometrically while it still fails to
         // fill the viewport. Once covered, trim to the requested overscan.
         if !moved && !self.changed && !self.rows.is_empty() {
             let first = self.rows.values().map(|row| row.index).min().unwrap();
             let last = first + self.rows.len();
-            if self.heights.span(first, last) < view + opts.overscan * 2. {
+            if self.heights.span(first, last) < view + overscan * 2. {
                 if start < first && end >= first {
                     start = start.min(first.saturating_sub(self.rows.len()));
                 }
@@ -667,20 +674,18 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         changed |= spacer(
             &mut t,
             self.leading,
-            self.heights.span(0, start),
+            self.heights.span(0, start) as f32,
             start == 0,
         );
         changed |= spacer(
             &mut t,
             self.trailing,
-            self.heights.span(end, count),
+            self.heights.span(end, count) as f32,
             end == count,
         );
-        // Estimates use f64 sums. The host clamps scrolling to a layout
-        // computed using f32. Once spacers and rows have settled, that
-        // exact limit wins, or the last fraction would request frames forever.
-        let max = if changed { max } else { layout_max };
-        let scroll = if keep_end { max } else { scroll.min(max) };
+        // Spacers reserve space in the parent flex layout. Never recover
+        // row positions from the rounded sum of a spacer and a row height.
+        let first_top = self.heights.top(start);
         let first = self.heights.index(scroll - pad);
         self.anchor = (count > 0).then(|| Anchor {
             index: first,
@@ -694,18 +699,22 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         control.count = count;
         control.top = self.anchor.map(|a| ListPosition {
             index: a.index,
-            offset: a.offset,
+            offset: a.offset as f32,
         });
         control.following = opts.follow && scroll >= max;
         if !changed {
             self.jump = None;
         }
-        if current != scroll {
-            t.nodes[parent].scroll.y = scroll;
-            t.changed = true;
-            changed = true;
-        }
-        changed
+        let placed =
+            current != scroll || control.first_top != first_top || control.gap != f64::from(gap);
+        control.first_top = first_top;
+        control.gap = f64::from(gap);
+        control.offset = scroll;
+        control.max_offset = max;
+        t.nodes[parent].scroll.y = scroll as f32;
+        t.nodes[parent].scroll_max.y = max as f32;
+        t.changed |= placed;
+        changed || placed
     }
 }
 
