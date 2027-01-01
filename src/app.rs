@@ -239,10 +239,8 @@ impl App {
             }
             // A command can queue focus and edits of its own. Let those
             // settle and publish their geometry before running callbacks.
-            for ui::AfterRequests(scope, f) in std::mem::take(&mut self.after_requests) {
-                if self.rt.is_alive(scope) {
-                    self.rt.run(scope, f);
-                }
+            for f in std::mem::take(&mut self.after_requests) {
+                self.rt.run(self.rt.root(), f);
             }
             settling = true;
         }

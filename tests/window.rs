@@ -845,8 +845,12 @@ fn menu_cleanup_sees_focus_and_layout_from_the_command_it_dispatched() {
         let target = field.target();
         let geometry = field.geometry();
         ui.show(open, move |ui| {
+            let item = ui.state(());
             ui.text("Edit").test_id("edit").on_activate(move |cx| {
-                window.after_requests(cx, |_| panic!("the menu has gone"));
+                window.after_requests(cx, move |cx| {
+                    assert!(item.try_with(cx, |_| ()).is_err());
+                    done.set(cx, true);
+                });
                 open.set(cx, false);
             });
         });
@@ -855,6 +859,8 @@ fn menu_cleanup_sees_focus_and_layout_from_the_command_it_dispatched() {
             true
         });
         ui.text("Go").test_id("go").on_activate(move |cx| {
+            assert!(done.get(cx));
+            done.set(cx, false);
             window.action(cx, Edit);
             window.after_requests(cx, move |cx| {
                 assert_eq!(window.input().get(cx).focused, Some(target.id()));

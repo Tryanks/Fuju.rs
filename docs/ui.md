@@ -141,8 +141,11 @@ underlying concrete value, so a single typed handler serves both sources.
 If closing the menu would change where the action goes, call
 `window.after_requests(cx, move |cx| …)` after dispatch. It runs in the
 same update once the UI requests and the focus and layout changes they
-cause have settled. A callback expires with its scope. It does not wait
-for the OS to answer a clipboard request or for the next frame.
+cause have settled. The window owns this callback. Even if the command
+unmounts the menu, the callback still runs in the window's root scope.
+Use `try_with` or `try_update` for captured state that might have gone
+away. This callback does not wait for the OS to answer a clipboard
+request or for the next frame.
 
 A menu can use `ui.shortcuts()` to observe the focus path. Its first
 snapshot arrives after layout. `map.for_action(&action)` returns the
