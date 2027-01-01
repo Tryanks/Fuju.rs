@@ -5,8 +5,10 @@ use std::{ops::Range, rc::Weak};
 /// list. Coordinates start at the top of the first row, excluding padding.
 /// Queries are untracked. Use [View::list_info] to follow the viewport.
 ///
-/// An unmounted or unsettled list has no metrics. Calls during an edit or
-/// row construction may also return None. No query materializes a row.
+/// Queries read the most recent layout. After resizing a window, call
+/// [App::flush] before reading the new positions. An unmounted list has
+/// no metrics. Queries during an edit or row construction may return
+/// `None`. No query materializes a row.
 #[derive(Clone)]
 pub struct ListMetrics(Weak<dyn Rows>);
 

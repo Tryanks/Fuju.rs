@@ -695,6 +695,7 @@ fn an_offscreen_reservation_keeps_the_anchor_until_real_content_takes_its_place(
         out = Some((rows, list.target(), list.list_metrics()));
     });
     let (rows, target, metrics) = out.unwrap();
+    app.resize(Size::new(800., 240.), 1.);
     app.update(|cx| {
         rows.reconcile(
             cx,
@@ -706,6 +707,16 @@ fn an_offscreen_reservation_keeps_the_anchor_until_real_content_takes_its_place(
     assert_eq!(metrics.row(0), Some(0.0..15000.25));
     assert_eq!(metrics.measured(0), Some(false));
     assert_eq!(metrics.row(1).unwrap().start, 15000.75);
+
+    // The placeholder can contain wrapped text. An estimate belongs to
+    // the width it was supplied for, just like a measured height.
+    app.resize(Size::new(1024., 240.), 1.);
+    app.flush();
+    assert_eq!(app.bounds(target.id()).unwrap().width, 1024.);
+    assert_eq!(metrics.row(0), Some(0.0..20.0));
+    app.update(|cx| target.remeasure_with_estimate(cx, 0..1, 14800.25));
+    assert_eq!(metrics.row(0), Some(0.0..14800.25));
+    assert!(app.find("0").is_none());
     let before = app.list_info(target.id()).unwrap();
     assert_eq!(before.offset, before.max_offset);
     app.update(|cx| {
@@ -715,7 +726,7 @@ fn an_offscreen_reservation_keeps_the_anchor_until_real_content_takes_its_place(
     });
     let after = app.list_info(target.id()).unwrap();
     assert_eq!(after.top, before.top);
-    assert_eq!(after.offset, before.offset + 100.5);
+    assert_eq!(after.offset, before.offset + 300.5);
     app.update(|cx| rows.move_to(cx, &0, 32));
     assert_eq!(metrics.row(32).unwrap().start, 32. * 20.5);
     assert_eq!(metrics.row(33).unwrap().start, 32. * 20.5 + 15101.25);

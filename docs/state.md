@@ -195,11 +195,20 @@ mounting offscreen rows.
 If a particular row will hold a large image or a page of history, call
 `target.remeasure_with_estimate(cx, index..index + 1, height)` to reserve its expected
 height in logical pixels, excluding the gap. A longer range applies the same
-estimate to each row. The list resolves the range after pending model edits. The estimate follows the row on a move and
-`metrics.measured(index)` stays false until layout measures the row.
-A new width, a reset of the collection or `remeasure` discards the estimate.
-When refreshing a range and supplying new estimates together, call
-`remeasure` first.
+estimate to each row. The list resolves the range after pending model edits.
+The estimate follows the row on a move and `metrics.measured(index)` stays
+false until layout measures the row.
+
+Estimates belong to a particular content width. When that width changes,
+supply a new estimate even if the estimated height stays the same. A list
+can change width when a sidebar opens while the window stays the same size.
+Read `geometry.get(rx).content.width` from the list's geometry handle in
+a memo so that scrolling alone does not trigger another measurement.
+In a headless test, call `app.flush()` after `app.resize(...)` before
+querying the updated metrics.
+
+A collection reset or `remeasure` also discards estimates. When refreshing a
+range and supplying new estimates together, call `remeasure` first.
 
 ### Mixing different views
 

@@ -145,6 +145,8 @@ impl Target {
     }
     /// Remeasure mounted rows and use the given height for each offscreen
     /// row in this range until measured. Use logical pixels, excluding gaps.
+    /// Estimates apply at the current content width. Supply a new estimate
+    /// after a change of width, a collection reset or [Self::remeasure].
     pub fn remeasure_with_estimate(self, cx: &mut Cx, rows: Range<usize>, px: f32) {
         assert!(px.is_finite() && px > 0.);
         self.list(cx, ListRequest::Remeasure(rows, Some(px)))
