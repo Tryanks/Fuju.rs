@@ -42,6 +42,14 @@ gfxstream SwiftShader emulator it uses GLES because the Vulkan compiler
 can stall at the first draw pipeline. `Vulkan` and `Gl` select a single
 backend. The selection is kept through device and surface recreation.
 
+## Accessibility
+
+The native host exposes the [accessible controls](ui.md#accessibility-for-an-application-control)
+through the Activity window's decor view. This works with NativeActivity
+alone. The adapter stays attached while Android replaces the rendering
+surface. An Activity that installs its own accessibility delegate on the
+decor view takes responsibility for the hierarchy.
+
 ## Text input
 
 Add the [input connection](../android/core/src/main/java/rs/fuju/FujuInput.java)

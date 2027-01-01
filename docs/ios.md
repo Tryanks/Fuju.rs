@@ -34,6 +34,13 @@ The check creates its own simulator, installs the example and waits for
 a page title from WebKit. The host creates the page after presenting
 the first Metal frame. The check then removes the simulator.
 
+## Accessibility
+
+Fuju installs the accessibility tree before showing the window. Use the
+same [roles, labels and actions](ui.md#accessibility-for-an-application-control)
+as on desktop. UIKit sends actions through the event loop. A button's
+activation handler can change its label and state in the usual way.
+
 ## Keyboard
 
 The native host provides a UIKit text input client for the focused

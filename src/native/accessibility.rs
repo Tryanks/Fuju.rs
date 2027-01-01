@@ -1,5 +1,5 @@
 use crate::{AccessAction, App, LiveRegion, Orientation, Point, Role, Toggle};
-use accesskit::{Action, Node, NodeId, Role as NativeRole, Tree, TreeId, TreeUpdate};
+use accesskit::{Action, Node, NodeId, Role as NativeRole, TreeId, TreeInfo, TreeUpdate};
 use std::collections::HashMap;
 
 pub(super) fn update(app: &App, title: &str) -> TreeUpdate {
@@ -226,7 +226,7 @@ pub(super) fn update(app: &App, title: &str) -> TreeUpdate {
     }
     TreeUpdate {
         nodes,
-        tree: Some(Tree::new(root)),
+        tree: Some(TreeInfo::new(root)),
         tree_id: TreeId::ROOT,
         focus,
     }
