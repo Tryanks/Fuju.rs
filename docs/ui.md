@@ -98,6 +98,11 @@ button still participates in keyboard navigation. A lower-level
 `Presentation` with `clickable` set and no focusable target on the path
 also leaves focus alone. Pressing an empty area clears focus.
 
+For a decision that depends on the event, call `cx.keep_focus_on_press()`
+from a primary `PointerDown` handler during capture or bubbling. This skips
+the automatic focus change for this press, including a touch release.
+It leaves capture, activation and explicit focus requests intact.
+
 To observe the whole window, use `ui.window().input()`. It reports the most recent device, modifiers and IDs of the focused, hovered and pressed views. Focus identifies the logical target even while the window is inactive. Check `window.info()` for window focus. During event handling use `cx.event_info()` for that event's coordinates. The signals describe the result after dispatch.
 
 The pointer position and the active drag are separate signals. A preview can stay mounted while crossing drop targets or when scrolling removes its source.
