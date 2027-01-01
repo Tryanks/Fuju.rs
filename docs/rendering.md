@@ -10,6 +10,16 @@ shape has local bounds and corner radii and its own map to the window. In
 a native shader the inverse map brings each sample into the shape's space.
 The DOM target nests the matching clip and transform operations.
 
+Use `Rect::at(origin, size)` for layout boxes. `Rect::from_corners` also
+handles a pointer dragged back across its starting point. Two rectangles
+that only share an edge return false from `intersects`.
+
+Colors carry straight alpha. `Color::hex` takes RGB and `Color::hex_alpha`
+takes RGBA. Use `color.alpha(0.5)` to set half opacity or
+`color.opacity(0.5)` to halve the current opacity. `base.blend(ink)`
+composites ink over the base in sRGB. `Color::hsla` and `color.hsl()` use
+turns for hue and fractions for saturation, lightness and alpha.
+
 ## Drawing inside an element
 
 A canvas starts in the element's local coordinates. `with_transform`,
