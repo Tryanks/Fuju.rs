@@ -56,7 +56,9 @@ Use `observe_geometry` or `observe_children` for callbacks that need
 the completed placement. Fuju publishes the geometry and list signals
 together, lets their bindings and effects run, then sends scroll events
 and placement callbacks. This keeps the scroll limit and row heights in
-sync when the first visible row changes.
+sync when the first visible row changes. Placement callbacks visit each
+parent before its children, in the current order of the view tree.
+Reordering a keyed list changes this order even when it reuses the views.
 
 Use `child_geometry()` on a container when the number of children changes. Each entry gives a view ID, its unscrolled layout box relative to the parent and its final geometry. Only arranged children appear, in declaration order. An offscreen child still has a layout box. Conditional branches and keyed groups contribute their direct children. Popups have separate placement. Avoid feeding geometry back into the same measurement.
 
