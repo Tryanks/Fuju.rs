@@ -322,3 +322,37 @@ fn repeated_canvas_runs_share_width_until_shaping_inputs_or_fonts_change() {
     assert_eq!(widths(&mut app), [15., 19.]);
     assert_eq!(count.get(), 4);
 }
+
+#[test]
+fn a_local_paint_change_wakes_the_window_without_repeating_placement() {
+    let placements = Rc::new(Cell::new(0));
+    let mut app = App::new(|_| {});
+    let color = app.mount(|ui| {
+        let color = ui.state(Color::BLACK);
+        ui.column(|_| {}).size(20., 20.).background(color);
+        let count = placements.clone();
+        ui.column(|_| {})
+            .size(20., 20.)
+            .place(move |_| count.set(count.get() + 1));
+        color
+    });
+    app.scene();
+    let first = placements.get();
+    assert!(first > 0);
+    app.update(|cx| color.set(cx, Color::WHITE));
+    assert!(app.needs_frame());
+    let mut snapshot = fuju::Scene::default();
+    app.paint_snapshot(&mut snapshot);
+    assert!(matches!(
+        snapshot.items[0].paint,
+        Paint::Quad {
+            color: Color::WHITE,
+            ..
+        }
+    ));
+    assert!(app.needs_frame());
+    let scene = app.scene();
+    assert_eq!(scene.items, snapshot.items);
+    assert!(!app.needs_frame());
+    assert_eq!(placements.get(), first);
+}

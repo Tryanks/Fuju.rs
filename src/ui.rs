@@ -309,7 +309,10 @@ pub(crate) struct Tree {
     pub nodes: SlotMap<NodeId, Node>,
     pub root: NodeId,
     pub paint_order: Vec<(NodeId, bool)>,
+    /// Placement is pending. A purely local paint change can skip this work.
     pub changed: bool,
+    /// A primary frame is due even if the layout has already settled.
+    pub redraw_pending: bool,
     pub structure: bool,
     pub layout_dirty: bool,
     pub overlays: Vec<NodeId>,
@@ -327,6 +330,7 @@ impl Tree {
             root: NodeId::default(),
             paint_order: vec![],
             changed: true,
+            redraw_pending: false,
             structure: true,
             layout_dirty: true,
             overlays: vec![],
@@ -450,6 +454,10 @@ impl Tree {
         self.changed = true;
         self.layout_dirty = true;
         id
+    }
+    fn repaint(&mut self, id: NodeId) {
+        self.nodes[id].redraw = true;
+        self.redraw_pending = true;
     }
     pub(crate) fn change(&mut self, id: NodeId, layout: bool) {
         if let Some(n) = self.nodes.get_mut(id) {
@@ -721,8 +729,10 @@ impl View<'_> {
                 if let Some(el) = t.nodes.get_mut(id).and_then(|n| n.custom.as_mut()) {
                     el.update(rx, &mut inv)
                 }
-                if inv.paint || inv.layout {
-                    t.change(id, inv.layout)
+                if inv.layout {
+                    t.change(id, true)
+                } else if inv.paint {
+                    t.repaint(id)
                 }
             }),
             |()| {},

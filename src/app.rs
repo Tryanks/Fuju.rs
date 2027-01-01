@@ -46,8 +46,6 @@ pub struct App {
     focus_stack: Vec<(NodeId, Option<NodeId>)>,
     after_requests: Vec<ui::AfterRequests>,
     placements: Vec<NodeId>,
-    // Layout can settle long before the host is ready to present it.
-    redraw_pending: bool,
     clear: Color,
     window_focused: bool,
 }
@@ -88,7 +86,6 @@ impl App {
             focus_stack: vec![],
             after_requests: Vec::new(),
             placements: Vec::new(),
-            redraw_pending: false,
             clear: Color::WHITE,
             window_focused: true,
         };
@@ -139,7 +136,7 @@ impl App {
     }
     pub fn set_clear(&mut self, c: Color) {
         self.clear = c;
-        self.tree.borrow_mut().changed = true
+        self.tree.borrow_mut().redraw_pending = true
     }
     pub fn set_waker(&mut self, f: impl Fn() + Send + Sync + 'static) {
         self.rt.set_waker(f)
@@ -170,7 +167,8 @@ impl App {
     }
     /// Next timer deadline, or zero when this window needs a frame now.
     pub fn next_wake(&self) -> Option<std::time::Duration> {
-        if self.redraw_pending || self.tree.borrow().changed || self.has_window_requests() {
+        let tree = self.tree.borrow();
+        if tree.redraw_pending || tree.changed || self.has_window_requests() {
             Some(std::time::Duration::ZERO)
         } else {
             self.rt.next_wake()
@@ -186,7 +184,7 @@ impl App {
     }
     fn layout(&mut self) {
         let mut t = self.tree.borrow_mut();
-        self.redraw_pending = true;
+        t.redraw_pending = true;
         t.changed = false;
         if t.layout_dirty || t.structure {
             t.compute(self.fonts.as_ref(), self.size);
@@ -321,7 +319,7 @@ impl App {
     /// batch here could even move focus after the host sampled its target.
     pub(crate) fn paint_current(&mut self, target: &mut dyn PaintTarget) {
         self.draw(target);
-        self.redraw_pending = false;
+        self.tree.borrow_mut().redraw_pending = false;
         self.rt.frame_finished();
     }
     /// Visit the current frame without acknowledging a pending window redraw.
