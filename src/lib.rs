@@ -1,6 +1,12 @@
 //! Fuju — a retained user interface with scope-owned state.
 //! See the examples for a complete native and remote application.
 #![deny(unsafe_op_in_unsafe_fn)]
+#[cfg(all(
+    any(feature = "native", feature = "remote-web"),
+    any(target_os = "linux", target_os = "android")
+))]
+extern crate fuju_portable_text as cosmic_text;
+
 pub mod reactive;
 pub use reactive::*;
 mod animation;

@@ -41,6 +41,10 @@ jobs:
           unzip -p "$RUNNER_TEMP/webkit.aar" classes.jar > "$RUNNER_TEMP/webkit.jar"
           sdk=$(find "$ANDROID_HOME/platforms" -name android.jar | sort -V | tail -1)
           javac --release 17 -classpath "$sdk:$RUNNER_TEMP/webkit.jar" -d "$RUNNER_TEMP/classes" $(find android -name '*.java')
+      - name: Keep native font dependencies out of the headless core
+        run: |
+          cargo +stable tree --locked --no-default-features --prefix none -e normal > "$RUNNER_TEMP/core.txt"
+          if grep '^cosmic-text ' "$RUNNER_TEMP/core.txt"; then exit 1; fi
       - run: cargo +stable test --locked --no-default-features
       - run: cargo +stable test --locked --no-default-features --features remote-web
   mobile:

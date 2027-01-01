@@ -1,0 +1,14 @@
+[package]
+name = "fuju-portable-text"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/Tryanks/Fuju.rs"
+description = "Target-specific dependency for the Linux and Android text backends of Fuju"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+# Match the remote-web dependency on the other targets in ../../Cargo.toml.
+cosmic-text = "0.19"

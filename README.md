@@ -73,6 +73,12 @@ macOS and iOS use Metal and Core Text. Windows uses Direct3D 11 and DirectWrite.
 
 For Apple builds install the matching Xcode SDK. Windows builds use the MSVC toolchain and Windows SDK. Linux uses Wayland or X11 and a Vulkan or GLES driver. Install system fonts for the languages the application displays. Linux WebView additionally needs WebKitGTK 4.1 and libXext. The mobile entry points need an application shell. Android uses NativeActivity and the API 30 image decoder.
 
+The [portable text helper](support/portable-text) keeps font discovery out of
+headless builds and native builds that use the OS text system. Cargo resolves
+it from this repository for Git and path dependencies. Keep the directory
+with the source. To verify a local package before the helper is in a registry,
+run `cargo package --locked --config 'patch.crates-io.fuju-portable-text.path="support/portable-text"'`.
+
 ## Build on the core
 
 - [State, scopes, asynchronous work and lists](docs/state.md)
