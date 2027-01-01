@@ -197,9 +197,8 @@ pub(crate) struct Node {
     pub list: Option<Box<list::ListState>>,
     pub parent: Option<NodeId>,
     pub children: Vec<NodeId>,
-    pub layout: crate::app::LayoutNode,
+    pub layout: Box<crate::app::LayoutNode>,
     pub scope: ScopeId,
-    pub style: Style,
     pub dirty: bool,
     pub arrange: bool,
     pub redraw: bool,
@@ -353,8 +352,7 @@ impl Tree {
             parent,
             scope,
             children: vec![],
-            layout: Default::default(),
-            style,
+            layout: Box::new(crate::app::LayoutNode::new(style)),
             dirty: true,
             arrange: true,
             redraw: true,
@@ -611,9 +609,9 @@ impl Ui<'_> {
             n.scrollable = true;
             n.role = Role::Scroll;
             n.clip = true;
-            n.style.flex_shrink = 1.;
-            n.style.overflow.y = taffy::Overflow::Scroll;
-            n.style.min_size.height = length(0.);
+            n.layout.style.flex_shrink = 1.;
+            n.layout.style.overflow.y = taffy::Overflow::Scroll;
+            n.layout.style.min_size.height = length(0.);
         })
     }
     pub fn scroll_x(&mut self, f: impl FnOnce(&mut Ui)) -> View<'_> {
@@ -885,7 +883,7 @@ impl View<'_> {
         self
     }
     pub fn layout(self, f: impl FnOnce(&mut Style)) -> Self {
-        self.restyle(true, |n| f(&mut n.style))
+        self.restyle(true, |n| f(&mut n.layout.style))
     }
     /// Bind a subset of the layout properties without rebuilding this view.
     pub fn layout_with<T: 'static>(
@@ -893,13 +891,17 @@ impl View<'_> {
         input: impl Input<T>,
         set: impl Fn(&mut Style, T) + 'static,
     ) -> Self {
-        self.prop(input, true, move |n, value| set(&mut n.style, value))
+        self.prop(input, true, move |n, value| set(&mut n.layout.style, value))
     }
     pub fn width(self, w: impl Input<f32>) -> Self {
-        self.property(Property::Width, w, |n, v| n.style.size.width = length(v))
+        self.property(Property::Width, w, |n, v| {
+            n.layout.style.size.width = length(v)
+        })
     }
     pub fn height(self, h: impl Input<f32>) -> Self {
-        self.property(Property::Height, h, |n, v| n.style.size.height = length(v))
+        self.property(Property::Height, h, |n, v| {
+            n.layout.style.size.height = length(v)
+        })
     }
     pub fn size(self, w: f32, h: f32) -> Self {
         self.width(w).height(h)
@@ -927,7 +929,7 @@ impl View<'_> {
     }
     pub fn gap(self, gap: impl Input<f32>) -> Self {
         self.property(Property::Gap, gap, |n, v| {
-            n.style.gap = taffy::Size {
+            n.layout.style.gap = taffy::Size {
                 width: length(v),
                 height: length(v),
             }
@@ -935,7 +937,7 @@ impl View<'_> {
     }
     pub fn padding(self, p: impl Input<f32>) -> Self {
         self.property(Property::Padding, p, |n, v| {
-            n.style.padding = taffy::Rect {
+            n.layout.style.padding = taffy::Rect {
                 left: length(v),
                 right: length(v),
                 top: length(v),
@@ -946,7 +948,7 @@ impl View<'_> {
     /// Independent logical insets, for example the safe area of a window.
     pub fn padding_edges(self, edges: impl Input<Edges>) -> Self {
         self.property(Property::Padding, edges, |n, e| {
-            n.style.padding = taffy::Rect {
+            n.layout.style.padding = taffy::Rect {
                 left: length(e.left),
                 right: length(e.right),
                 top: length(e.top),
@@ -973,9 +975,9 @@ impl View<'_> {
     }
     pub fn position(self, p: impl Input<Point>) -> Self {
         self.property(Property::Position, p, |n, v| {
-            n.style.position = taffy::Position::Absolute;
-            n.style.inset.left = length(v.x);
-            n.style.inset.top = length(v.y)
+            n.layout.style.position = taffy::Position::Absolute;
+            n.layout.style.inset.left = length(v.x);
+            n.layout.style.inset.top = length(v.y)
         })
     }
     pub fn background(self, c: impl Input<Color>) -> Self {
@@ -1029,8 +1031,8 @@ impl View<'_> {
             }
             n.text_options = options;
             if options.wrap || options.ellipsis {
-                n.style.flex_shrink = 1.;
-                n.style.min_size.width = length(0.);
+                n.layout.style.flex_shrink = 1.;
+                n.layout.style.min_size.width = length(0.);
             }
         })
     }
@@ -1056,8 +1058,8 @@ impl View<'_> {
         self.restyle(true, |n| {
             n.properties.wrap = true;
             n.text_options.wrap = true;
-            n.style.flex_shrink = 1.;
-            n.style.min_size.width = length(0.)
+            n.layout.style.flex_shrink = 1.;
+            n.layout.style.min_size.width = length(0.)
         })
     }
     /// Draw the current border as dashes, following the corner radii.

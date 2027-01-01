@@ -298,11 +298,11 @@ impl App {
             if !n.scrollable || !n.user_scroll || !n.effective_enabled || n.editor.is_some() {
                 continue;
             }
-            let vertical = n.style.overflow.y == taffy::Overflow::Scroll;
+            let vertical = n.layout.style.overflow.y == taffy::Overflow::Scroll;
             let along = |amount: f32| {
                 if vertical {
                     Point::new(0., amount)
-                } else if n.style.direction.is_rtl() {
+                } else if n.layout.style.direction.is_rtl() {
                     Point::new(-amount, 0.)
                 } else {
                     Point::new(amount, 0.)

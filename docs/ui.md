@@ -70,6 +70,24 @@ Reordering a keyed list changes this order even when it reuses the views.
 
 Use `child_geometry()` on a container when the number of children changes. Each entry gives a view ID, its unscrolled layout box relative to the parent and its final geometry. Only arranged children appear, in declaration order. An offscreen child still has a layout box. Conditional branches and keyed groups contribute their direct children. Popups have separate placement. Avoid feeding geometry back into the same measurement.
 
+### What stays allocated
+
+Each mounted box owns its layout cache. A hidden box keeps its state and
+can become visible again. Use `show` when the closed branch should release
+its contents, and `list` to keep only a window of rows in memory.
+
+For a sense of scale, a headless release build on Apple Silicon with
+10,000 direct children used about 33 MB after layout for empty columns,
+50 MB for five-letter text labels, or 54 MB for labels bound to one
+shared string. These are live heap allocations including spare capacity,
+measured before painting. Fonts, text length, styling, allocator behavior
+and the GPU add their own costs.
+
+Changing a local background invalidates that box's paint. A frame still
+walks paint order. Scrolling updates placement across the mounted tree.
+The layout engine can reuse measurements, and virtualization bounds the
+number of mounted boxes for a long list.
+
 ### Adjusting placement
 
 `place` and `place_with` run after layout, before the host computes clipping, hits and drawing. They can move a whole subtree or narrow its window clip. For example, a swipe can reveal a fraction of a panel of unknown width.

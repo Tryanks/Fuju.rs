@@ -6,7 +6,7 @@ impl Node {
     // Fuju's geometry, access actions and scroll offsets count from the
     // physical left edge of the whole content on both writing directions.
     pub(super) fn content_shift_x(&self) -> f32 {
-        if self.scrollable && self.editor.is_none() && self.style.direction.is_rtl() {
+        if self.scrollable && self.editor.is_none() && self.layout.style.direction.is_rtl() {
             self.scroll_max.x
         } else {
             0.
@@ -296,7 +296,7 @@ impl Tree {
         }
     }
     fn collect_overlays(&mut self, id: NodeId) {
-        if self.nodes[id].hidden || self.nodes[id].style.display == taffy::Display::None {
+        if self.nodes[id].hidden || self.nodes[id].layout.style.display == taffy::Display::None {
             return;
         }
         if self.nodes[id].overlay.is_some() {
@@ -319,17 +319,25 @@ impl Tree {
             n.dirty = true;
             n.redraw = true
         }
-        let mut dirty = n.dirty;
+        // Most boxes hand their style directly to the layout engine. Only
+        // allocate a second copy when the parent or visibility overrides it.
+        let stack_item = in_stack && n.overlay.is_none() && !n.fragment;
+        let overridden = stack_item || n.hidden;
+        let mut dirty = n.dirty || overridden != n.layout.override_style.is_some();
         if dirty {
             n.arrange = true;
-            let style = &mut n.layout.style;
-            style.clone_from(&n.style);
-            if in_stack && n.overlay.is_none() {
-                style.grid_row = taffy::prelude::line(1);
-                style.grid_column = taffy::prelude::line(1);
-            }
-            if n.hidden {
-                style.display = taffy::Display::None
+            if overridden {
+                let style = n.layout.override_style.get_or_insert_default();
+                style.as_mut().clone_from(&n.layout.style);
+                if stack_item {
+                    style.grid_row = taffy::prelude::line(1);
+                    style.grid_column = taffy::prelude::line(1);
+                }
+                if n.hidden {
+                    style.display = taffy::Display::None;
+                }
+            } else {
+                n.layout.override_style = None;
             }
             n.dirty = false;
         }
@@ -346,7 +354,7 @@ impl Tree {
             }
             if custom {
                 children.retain(|&key| {
-                    self.nodes[engine::node(key)].layout.style.display != taffy::Display::None
+                    self.nodes[engine::node(key)].layout_style().display != taffy::Display::None
                 });
             }
             if id == self.root {
@@ -375,8 +383,8 @@ impl Tree {
             width: length(size.width),
             height: length(size.height),
         };
-        if root.style.size != dims {
-            root.style.size = dims;
+        if root.layout.style.size != dims {
+            root.layout.style.size = dims;
             root.dirty = true
         }
         self.prepare(self.root, Font::default(), false);
@@ -476,7 +484,7 @@ impl Tree {
             inherited
         };
         n.skip_input = skipped || n.pointer_events == PointerEvents::None;
-        if n.hidden || n.style.display == taffy::Display::None {
+        if n.hidden || n.layout.style.display == taffy::Display::None {
             return;
         }
         let mut precise_clip = None;
@@ -563,18 +571,18 @@ impl Tree {
             n.effective_opacity = opacity;
             n.effective_enabled = enabled;
             if n.scrollable && n.editor.is_none() {
-                let at_start = n.style.direction.is_rtl()
+                let at_start = n.layout.style.direction.is_rtl()
                     && n.scroll_source == ScrollSource::Layout
                     && n.scroll.x == n.scroll_max.x;
                 n.scroll_max = Point::new(
-                    if n.style.overflow.x == taffy::Overflow::Scroll {
+                    if n.layout.style.overflow.x == taffy::Overflow::Scroll {
                         l.scroll_width().max(0.)
                     } else {
                         0.
                     },
                     if n.list.is_some() {
                         n.scroll_max.y
-                    } else if n.style.overflow.y == taffy::Overflow::Scroll {
+                    } else if n.layout.style.overflow.y == taffy::Overflow::Scroll {
                         l.scroll_height().max(0.)
                     } else {
                         0.
