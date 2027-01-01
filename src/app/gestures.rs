@@ -78,10 +78,12 @@ impl Pointers {
         hovered: Option<NodeId>,
         id: NodeId,
         capture: bool,
+        bounds: Rect,
     ) -> EventInfo {
         EventInfo {
             target: self.target.unwrap_or(id),
             current: id,
+            bounds,
             text_hit: None,
             capture,
             position: self.position,
@@ -97,9 +99,6 @@ impl Pointers {
 
 fn distance(p: Point) -> f32 {
     p.x.hypot(p.y)
-}
-fn times(p: Point, v: f32) -> Point {
-    Point::new(p.x * v, p.y * v)
 }
 
 impl App {
@@ -502,8 +501,8 @@ impl App {
                             self.route(&self.path(Some(node)), &Event::Scroll { position, delta });
                             let dt = at.saturating_duration_since(primary.at).as_secs_f32();
                             if dt > 0.001 {
-                                let v = times(delta, dt.recip());
-                                primary.velocity = times(v, (8000. / distance(v)).min(1.));
+                                let v = delta * dt.recip();
+                                primary.velocity = v * (8000. / distance(v)).min(1.);
                             }
                         }
                     } else if primary.pan.is_none() {
@@ -668,7 +667,7 @@ impl App {
         let delta = angle - pair.angle;
         pair.rotation += delta.sin().atan2(delta.cos());
         pair.angle = angle;
-        let center = times(first.last + pair.point, 0.5);
+        let center = (first.last + pair.point) * 0.5;
         let scale = distance(vec) / pair.span;
         let ending = matches!(phase, Touch::End | Touch::Cancel);
         if let Some(node) = self.pointer.pinch_target

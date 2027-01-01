@@ -422,7 +422,9 @@ impl App {
             return false;
         }
         let mut inv = Invalidate::default();
-        let mut info = self.pointer.info(self.pressed, self.hover, id, capture);
+        let mut info = self
+            .pointer
+            .info(self.pressed, self.hover, id, capture, n.bounds);
         if let Some(g) = n.text_geometry() {
             info.text_hit = g.hit(info.position);
         }
