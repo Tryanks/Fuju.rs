@@ -1100,7 +1100,6 @@ pub use popup::{Placement, PopupAlign, PopupMode, PopupOptions};
 mod shortcuts;
 use shortcuts::{ActionHandler, Binding, CapturedKey};
 
-/// Last arranged window-space rectangles and logical scroll offsets.
 pub(crate) enum Request {
     Window(WindowRequest),
     Focus(NodeId),

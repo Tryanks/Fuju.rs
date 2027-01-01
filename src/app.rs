@@ -19,6 +19,8 @@ pub use drag::{DragData, DragPhase};
 mod input;
 mod layout;
 mod route;
+mod shortcuts;
+pub use shortcuts::{ActionBinding, Shortcuts};
 mod text_geometry;
 pub use text_geometry::TextGeometry;
 
@@ -201,8 +203,8 @@ impl App {
         self.tree.borrow_mut().changed = true;
     }
     fn publish_geometry(&mut self) -> bool {
+        let mut changed = self.publish_shortcuts();
         let t = self.tree.borrow();
-        let mut changed = false;
         for (id, n) in &t.nodes {
             if n.list.is_some() {
                 changed |= t.publish_list(&mut self.rt, id);

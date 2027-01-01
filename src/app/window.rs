@@ -245,6 +245,7 @@ impl WindowHandle {
 
 #[derive(Default)]
 pub(crate) struct WindowHost {
+    pub(super) shortcuts: Option<shortcuts::ShortcutWatch>,
     requests: Vec<WindowRequest>,
     guards: Rc<RefCell<Guards>>,
 }

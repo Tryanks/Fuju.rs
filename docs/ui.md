@@ -92,6 +92,19 @@ the focus path. `capture_action` sees it from the window inward and
 Use `App::has_action` to query whether the path has a handler.
 `WindowHandle::action` sends to the current focus after queued changes.
 
+A menu can use `ui.shortcuts()` to observe the focus path. Its first
+snapshot arrives after layout. `map.for_action(&action)` returns the
+nearest effective declaration with that action value. For an action that
+has no equality implementation, inspect `map.bindings()` in order and
+downcast each value with `binding.action::<MyAction>()`. A host can inspect
+another target with `app.shortcuts_at(id)` without moving the focus.
+
+Capture reservations, blocks, disabled bindings and the platform primary
+modifier all participate in this lookup. A physical key and a logical key
+remain distinct. The application decides how to display them. The map
+describes declarations. It cannot predict which press a custom event handler,
+text editor or input method will consume.
+
 ```rust
 use fuju::prelude::*;
 

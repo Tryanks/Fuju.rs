@@ -206,7 +206,7 @@ impl App {
         self.flush();
         handled
     }
-    fn action_target(&self) -> NodeId {
+    pub(super) fn action_target(&self) -> NodeId {
         self.focus
             .or_else(|| self.focus_stack.last().map(|p| p.0))
             .unwrap_or_else(|| self.tree.borrow().root)
