@@ -83,7 +83,8 @@ pub(crate) enum ListRequest {
     Row(usize, ListAlign),
     Position(ListPosition),
     Follow(bool),
-    Remeasure(Range<usize>),
+    Remeasure(Range<usize>, Option<f32>),
+    ResetHeights(Range<usize>, Option<f32>),
 }
 
 /// The row holding keyboard focus can be separate from the scrolling range.
@@ -142,9 +143,15 @@ impl Target {
     pub fn follow_tail(self, cx: &mut Cx, enabled: bool) {
         self.list(cx, ListRequest::Follow(enabled))
     }
+    /// Remeasure mounted rows and use the given height for each offscreen
+    /// row in this range until measured. Use logical pixels, excluding gaps.
+    pub fn remeasure_with_estimate(self, cx: &mut Cx, rows: Range<usize>, px: f32) {
+        assert!(px.is_finite() && px > 0.);
+        self.list(cx, ListRequest::Remeasure(rows, Some(px)))
+    }
     /// Discard stale intrinsic sizes, including estimates for offscreen rows.
     pub fn remeasure(self, cx: &mut Cx, rows: Range<usize>) {
-        self.list(cx, ListRequest::Remeasure(rows))
+        self.list(cx, ListRequest::Remeasure(rows, None))
     }
 }
 

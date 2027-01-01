@@ -188,7 +188,18 @@ padding. The handle is weak and queries outside a settled layout may return
 `None`. These queries do not subscribe to changes. Use `list_info()` to
 observe the viewport and query the index in response.
 
-Use `remeasure` when an external source such as a font service changes the intrinsic sizes of a range of rows.
+Use `remeasure` when an external source such as a font service changes the
+intrinsic sizes of a range of rows. It invalidates cached heights without
+mounting offscreen rows.
+
+If a particular row will hold a large image or a page of history, call
+`target.remeasure_with_estimate(cx, index..index + 1, height)` to reserve its expected
+height in logical pixels, excluding the gap. A longer range applies the same
+estimate to each row. The list resolves the range after pending model edits. The estimate follows the row on a move and
+`metrics.measured(index)` stays false until layout measures the row.
+A new width, a reset of the collection or `remeasure` discards the estimate.
+When refreshing a range and supplying new estimates together, call
+`remeasure` first.
 
 ### Mixing different views
 
