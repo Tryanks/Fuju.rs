@@ -26,6 +26,7 @@ pub(crate) struct Keyboard {
     pub(in crate::native) mirror: InputMirror,
     caret: Option<Rect>,
     handles_back: bool,
+    fullscreen: bool,
 }
 
 impl Keyboard {
@@ -54,22 +55,19 @@ impl Keyboard {
             mirror: InputMirror::default(),
             caret: None,
             handles_back: false,
+            fullscreen: false,
         })
     }
 
     pub fn sync(&mut self, app: &App) -> Result<(), String> {
+        let fullscreen = app.window_info().fullscreen;
+        if self.fullscreen != fullscreen {
+            self.toggle("fullscreen", fullscreen)?;
+            self.fullscreen = fullscreen;
+        }
         let handles_back = app.can_go_back();
         if self.handles_back != handles_back {
-            with_context(|env, _| {
-                env.call_method(
-                    &self.peer,
-                    "back",
-                    "(Z)V",
-                    &[JValue::Bool(handles_back.into())],
-                )?;
-                Ok(())
-            })
-            .ok_or("Failed to update Android Back registration")?;
+            self.toggle("back", handles_back)?;
             self.handles_back = handles_back;
         }
         let last = self.mirror.current.as_ref().map(|(id, _)| *id);
@@ -149,6 +147,13 @@ impl Keyboard {
 
     pub fn show(&self) -> Result<(), String> {
         self.command("show")
+    }
+    fn toggle(&self, method: &str, enabled: bool) -> Result<(), String> {
+        with_context(|env, _| {
+            env.call_method(&self.peer, method, "(Z)V", &[JValue::Bool(enabled.into())])?;
+            Ok(())
+        })
+        .ok_or_else(|| format!("Failed to update Android {method}"))
     }
     fn command(&self, method: &str) -> Result<(), String> {
         with_context(|env, _| {

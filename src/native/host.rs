@@ -1,7 +1,7 @@
 //! UI-thread access to a live window. Native handles never enter the UI tree.
 use super::*;
 use std::{collections::VecDeque, sync::Weak};
-use winit::window::{Fullscreen, Theme};
+use winit::window::Theme;
 
 pub(super) type Hook = Box<dyn FnMut(&mut WindowContext<'_>, NativeEvent<'_>) -> bool>;
 type Work = Box<dyn FnOnce(&mut WindowContext<'_>)>;
@@ -175,7 +175,10 @@ impl Surface {
         self.spec.app.update_window(|info| {
             info.size = Size::new(logical.width, logical.height);
             info.scale = scale as f32;
-            info.fullscreen = window.fullscreen().is_some();
+            #[cfg(not(target_os = "android"))]
+            {
+                info.fullscreen = window.fullscreen().is_some();
+            }
             info.maximized = window.is_maximized();
             if let Some(theme) = window.theme() {
                 info.preferences.colors = colors(theme);
@@ -285,9 +288,18 @@ impl Host {
                             s.update_access();
                         }
                         WindowRequest::Fullscreen(want) => {
-                            s.window
-                                .set_fullscreen(want.then_some(Fullscreen::Borderless(None)));
-                            s.update_window();
+                            #[cfg(target_os = "android")]
+                            if s.keyboard.is_some() {
+                                s.spec.app.update_window(|info| info.fullscreen = want);
+                                s.window.request_redraw();
+                            }
+                            #[cfg(not(target_os = "android"))]
+                            {
+                                s.window.set_fullscreen(
+                                    want.then_some(winit::window::Fullscreen::Borderless(None)),
+                                );
+                                s.update_window();
+                            }
                         }
                         WindowRequest::ReadClipboard { format, reply } => {
                             if reply.is_live(&s.spec.app) {

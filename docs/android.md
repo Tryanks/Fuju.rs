@@ -86,6 +86,16 @@ The keyboard can close first. When the application has reached its root,
 Android handles the next Back gesture. A custom host can also dispatch
 `App::go_back` on its UI thread.
 
+## Full screen
+
+With the Java input host installed, `window.fullscreen(cx, true)` hides
+the status and navigation bars using
+[Android immersive mode](https://developer.android.com/develop/ui/views/layout/immersive).
+Swiping can reveal them temporarily. `WindowInfo::fullscreen` follows the
+application's request through suspension and surface replacement.
+Exiting restores the system bars that were visible on entry. To start
+in full screen set the window's initial fullscreen attribute.
+
 ## Images and files on the clipboard
 
 Include [FujuClipboard.java](../android/core/src/main/java/rs/fuju/FujuClipboard.java)

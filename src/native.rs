@@ -257,6 +257,12 @@ impl Surface {
         proxy: EventLoopProxy<HostEvent>,
         mut spec: WindowSpec,
     ) -> Result<Self, String> {
+        // Android applies immersive mode through the Activity. Keep the
+        // requested state in the App across replacements of the surface.
+        #[cfg(target_os = "android")]
+        if spec.attributes.fullscreen.take().is_some() {
+            spec.app.update_window(|info| info.fullscreen = true);
+        }
         let attrs = spec
             .attributes
             .clone()
@@ -274,7 +280,11 @@ impl Surface {
         #[cfg(target_os = "android")]
         let keyboard = {
             use winit::platform::android::ActiveEventLoopExtAndroid;
-            android::ime::Keyboard::new(events.android_app(), proxy.clone())
+            let input = android::ime::Keyboard::new(events.android_app(), proxy.clone());
+            if input.is_none() {
+                spec.app.update_window(|info| info.fullscreen = false);
+            }
+            input
         };
         #[cfg(target_vendor = "apple")]
         let keyboard = Some(apple_input::Keyboard::new(&window, proxy.clone())?);
