@@ -305,7 +305,18 @@ A `NonModal` popup stays in its enclosing focus scope. Pressing a menu item with
 
 Bind a `State<String>` to `text_field`. The editor owns selection and marked text. Preedit affects the displayed value and caret without changing the model. A commit writes through the state. Selection and composition offsets in the Rust API count UTF-8 bytes. The browser adapter translates the DOM's UTF-16 offsets.
 
-Use `multiline` to wrap lines and insert line breaks with Enter. The built-in editor covers selection, clipboard text, grapheme movement and deletion, undo and redo. It stores a bounded history of text snapshots. Long documents with specialized editing or highlighting can use `TextLayout`, `Editor` and an application element. Hit testing uses grapheme carets.
+Use `multiline` to wrap lines and insert line breaks with Enter. The built-in editor covers selection, clipboard text, grapheme movement and deletion, undo and redo. Long documents with specialized editing or highlighting can use `TextLayout`, `Editor` and an application element. Hit testing uses grapheme carets.
+
+Undo keeps the changed UTF-8 ranges and both directed selections. Continuous
+typing groups a word with its trailing spaces. Backspace and forward delete
+each group in their own direction. Moving the caret, leaving the field,
+pasting, replacing a selection or committing a composition separates steps.
+Preedit and rejected input never enter history. Whole-buffer input hosts
+infer single-grapheme edits from the text and caret on both sides of a change.
+Each document keeps at most 500 steps and 8 MiB of edit payload, including
+redo. A single edit larger than the budget clears history. A new edit
+discards redo, and replacing the document with a different external value
+discards both stacks.
 
 ### Keeping a draft when a field goes away
 
