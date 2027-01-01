@@ -104,6 +104,13 @@ native field editing. The host ignores an obsolete capture after focus
 or enabled bindings change. Use the bundled scripts together with the
 server. An unmodified version 5 client does not know these extensions.
 
+Bit 25 of the Hello flags enables a horizontal fade on a clip. Frame
+operation 27 has the same rectangle and corner radii as operation 10,
+followed by a signed 32-bit float in logical pixels. A positive width
+fades to the right and a negative width fades to the left. The browser
+uses a CSS mask on the clipping element. Without this flag the server
+sends the ordinary clip and preserves the line's position.
+
 The first accessibility message contains the whole tree (34). A client
 that sets bit 24 of the Hello flags also accepts updates (130). Each
 update carries the same field-focus acknowledgement as a full tree.

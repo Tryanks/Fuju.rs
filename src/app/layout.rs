@@ -19,6 +19,7 @@ impl Node {
         if let Some(e) = &editor {
             options.wrap = e.multiline;
             options.ellipsis = false;
+            options.fade = 0.;
             options.max_lines = usize::MAX;
         }
         let password = editor
@@ -482,6 +483,7 @@ impl Tree {
             if n.clip {
                 clip = n.viewport;
                 let shape = ClipShape {
+                    fade: 0.,
                     bounds: size.into(),
                     corners: n.corners.fit(size.into()),
                     transform: world,
@@ -567,6 +569,7 @@ impl Tree {
             for i in 0..placed.len() {
                 let (child, child_clip) = self.nodes[id].layout.placed.as_ref().unwrap()[i];
                 let constraint = child_clip.map(|bounds| ClipShape {
+                    fade: 0.,
                     bounds,
                     corners: Corners::ZERO,
                     transform: world,

@@ -75,8 +75,34 @@ impl Canvas<'_> {
         corners: Corners,
         draw: impl FnOnce(&mut Canvas) -> R,
     ) -> R {
+        self.with_clip_shape(rect, corners, 0., draw)
+    }
+    /// Clip and attenuate the right edge of the enclosed content. Use a
+    /// negative width for the left edge. Units are local logical pixels.
+    pub fn with_fade<R>(
+        &mut self,
+        rect: Rect,
+        width: f32,
+        draw: impl FnOnce(&mut Canvas) -> R,
+    ) -> R {
+        let length = rect.width.max(0.);
+        let fade = if width.is_finite() {
+            width.clamp(-length, length)
+        } else {
+            0.
+        };
+        self.with_clip_shape(rect, Corners::ZERO, fade, draw)
+    }
+    fn with_clip_shape<R>(
+        &mut self,
+        rect: Rect,
+        corners: Corners,
+        fade: f32,
+        draw: impl FnOnce(&mut Canvas) -> R,
+    ) -> R {
         let mut clips = self.clips.to_vec();
         clips.push(ClipShape {
+            fade,
             bounds: rect,
             corners: corners.fit(rect),
             transform: self.transform,

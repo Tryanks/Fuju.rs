@@ -10,6 +10,13 @@ shape has local bounds and corner radii and its own map to the window. In
 a native shader the inverse map brings each sample into the shape's space.
 The DOM target nests the matching clip and transform operations.
 
+When `ClipShape::fade` is nonzero, multiply the sample coverage by a
+linear ramp inside the clip. Its absolute value is a width in local
+coordinates. Coverage reaches zero at the right edge for a positive
+width and at the left edge for a negative width. A text line with
+`TextOptions::fade` uses the trailing edge in its reading direction.
+Ellipsis takes precedence. Hit testing still uses the shape's bounds.
+
 Use `Rect::at(origin, size)` for layout boxes. `Rect::from_corners` also
 handles a pointer dragged back across its starting point. Two rectangles
 that only share an edge return false from `intersects`.

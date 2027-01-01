@@ -80,7 +80,11 @@ impl Revision {
             {
                 let out = Rc::make_mut(layout);
                 for line in &mut out.lines {
-                    line.position(self.width, self.options.align);
+                    line.position(
+                        self.width,
+                        self.options,
+                        !wrap::fits(line.metrics.width, self.width),
+                    );
                 }
                 out.truncated = !wrap::fits(out.size.width, self.width);
                 p.width = self.width;
