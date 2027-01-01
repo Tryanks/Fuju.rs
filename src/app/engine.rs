@@ -12,6 +12,7 @@ pub(crate) struct LayoutNode {
     pub(super) style: Style,
     pub(super) result: Layout,
     pub(super) cache: taffy::Cache,
+    measured_parent_height: Option<f32>,
     pub(crate) visible: bool,
     // An index is valid only if the parent's current list still points back.
     // Changing layout methods can discard that list between passes.
@@ -127,8 +128,17 @@ impl LayoutChildren<'_> {
         limits: Limits,
         baseline: bool,
     ) -> (Size, Option<f32>) {
-        let key = self.id(index).to_u64().into();
+        let child = self.id(index);
+        let key = child.to_u64().into();
         let mut input = self.input(limits, RunMode::ComputeSize);
+        // Custom containers can keep the same child limits as their own
+        // height changes. Taffy's size-only cache compares parent width
+        // alone, but percentages also need the current parent height.
+        let child_layout = &mut self.engine.nodes[child].layout;
+        if child_layout.measured_parent_height != input.parent_size.height {
+            child_layout.measured_parent_height = input.parent_size.height;
+            child_layout.cache.clear();
+        }
         // A width clamped by the parent can change wrapping and thus height.
         // Taffy's size-only cache stores no baseline.
         for _ in 0..3 {

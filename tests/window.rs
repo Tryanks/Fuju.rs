@@ -990,3 +990,47 @@ fn repeated_test_ids_follow_visible_document_order_across_remounts() {
     let fresh = app.find("title").unwrap();
     assert!(![first, middle, last].contains(&fresh));
 }
+
+#[test]
+fn measuring_a_filling_child_tracks_its_parent_as_the_panel_opens_and_closes() {
+    struct Panel;
+    impl Element for Panel {
+        fn layout(&mut self, limits: Limits, children: &mut LayoutChildren) -> Size {
+            if children.is_final() {
+                let child = children.measure(
+                    0,
+                    Limits {
+                        min: Size::new(limits.min.width, 0.),
+                        max: Size::new(limits.min.width, f32::INFINITY),
+                    },
+                );
+                if child.height > 0. {
+                    children.place(0, child.into());
+                }
+            }
+            limits.min
+        }
+    }
+
+    let mut height = None;
+    let mut app = App::new(|ui| {
+        let expanded = ui.state(0.);
+        height = Some(expanded);
+        ui.element_with_children(Panel, |ui| {
+            ui.scroll(|ui| {
+                ui.text("Details");
+            })
+            .fill()
+            .test_id("body");
+        })
+        .width(220.)
+        .height(expanded);
+    });
+    app.flush();
+    let body = app.find("body").unwrap();
+    assert_eq!(app.bounds(body), None);
+    for h in [640., 190.25, 0., 83.5] {
+        app.update(|cx| height.unwrap().set(cx, h));
+        assert_eq!(app.bounds(body).map(|r| r.height), (h > 0.).then_some(h));
+    }
+}
