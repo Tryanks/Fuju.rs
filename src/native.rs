@@ -35,6 +35,8 @@ pub use clipboard::Clipboard;
 #[cfg(target_os = "android")]
 pub use clipboard::ClipboardDocument;
 pub use raw_window_handle;
+mod application;
+pub use application::{Application, ApplicationContext, ApplicationEvent, ApplicationProxy};
 mod host;
 pub use host::{NativeEvent, WindowContext, WindowProxy};
 
@@ -147,6 +149,7 @@ pub struct HostEvent(Message);
 enum Message {
     Continue,
     Quit,
+    Application(application::Posted),
     Run(WindowId, std::sync::Weak<()>, host::Posted),
     Wake(WindowId),
     #[cfg(any(target_os = "android", target_vendor = "apple"))]
@@ -165,6 +168,8 @@ impl From<Access> for HostEvent {
     }
 }
 struct Host {
+    application: Application,
+    started: bool,
     proxy: EventLoopProxy<HostEvent>,
     clipboard: Clipboard,
     #[cfg(target_os = "linux")]
@@ -204,22 +209,7 @@ pub fn launch(events: EventLoop<HostEvent>, windows: Vec<WindowSpec>) -> Result<
     if windows.is_empty() {
         return Ok(());
     }
-    let mut host = Host {
-        proxy: events.create_proxy(),
-        clipboard: Clipboard::default(),
-        #[cfg(target_os = "linux")]
-        portal: environment::Portal::new(events.create_proxy()),
-        windows: vec![],
-        pending: windows.into(),
-        active: false,
-        error: None,
-    };
-    events.run_app(&mut host).map_err(|e| e.to_string())?;
-    if let Some(error) = host.error {
-        Err(error)
-    } else {
-        Ok(())
-    }
+    Application::new().launch(events, windows)
 }
 fn logical_key(key: &Key) -> String {
     match key {
@@ -690,6 +680,12 @@ impl ApplicationHandler<HostEvent> for Host {
         self.with_boundary(events, |host| {
             if !host.active {
                 host.active = true;
+                if host.started {
+                    host.application_event(events, ApplicationEvent::Resumed);
+                } else {
+                    host.started = true;
+                    host.application_event(events, ApplicationEvent::Started);
+                }
                 for i in 0..host.windows.len() {
                     let s = &mut host.windows[i];
                     s.spec.app.update_window(|info| info.suspended = false);
@@ -708,6 +704,7 @@ impl ApplicationHandler<HostEvent> for Host {
                 return Ok(());
             }
             host.active = false;
+            host.application_event(events, ApplicationEvent::Suspended);
             for i in 0..host.windows.len() {
                 let app = &mut host.windows[i].spec.app;
                 app.update_window(|info| info.suspended = true);
@@ -728,8 +725,16 @@ impl ApplicationHandler<HostEvent> for Host {
             Ok(())
         })
     }
+    fn exiting(&mut self, events: &ActiveEventLoop) {
+        self.with_boundary(events, |host| {
+            host.active = false;
+            host.application_event(events, ApplicationEvent::Exiting);
+            Ok(())
+        })
+    }
     fn memory_warning(&mut self, events: &ActiveEventLoop) {
         self.with_boundary(events, |host| {
+            host.application_event(events, ApplicationEvent::LowMemory);
             for i in 0..host.windows.len() {
                 host.notify(events, i, NativeEvent::LowMemory);
             }
@@ -795,6 +800,10 @@ impl ApplicationHandler<HostEvent> for Host {
                 Message::Continue => return Ok(()),
                 Message::Quit => {
                     host.quit(events);
+                    return Ok(());
+                }
+                Message::Application(work) => {
+                    host.application_work(events, work);
                     return Ok(());
                 }
                 Message::Run(id, live, work) => {

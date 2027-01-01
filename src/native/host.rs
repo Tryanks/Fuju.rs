@@ -79,6 +79,10 @@ impl WindowContext<'_> {
     pub fn open(&mut self, window: WindowSpec) {
         self.pending.push_back(window);
     }
+    /// An address independent of this window's lifetime.
+    pub fn application(&self) -> ApplicationProxy {
+        ApplicationProxy(self.proxy.events.clone())
+    }
     pub fn proxy(&self) -> WindowProxy {
         self.proxy.clone()
     }
@@ -232,10 +236,9 @@ impl Host {
         self.notify(events, index, NativeEvent::Closing);
         #[cfg(feature = "webview")]
         self.windows[index].webviews.clear();
+        let id = self.windows[index].window.id();
         self.windows.remove(index);
-        if self.windows.is_empty() && self.pending.is_empty() {
-            events.exit();
-        }
+        self.application_event(events, ApplicationEvent::WindowClosed(id));
     }
     pub(super) fn quit(&mut self, events: &ActiveEventLoop) {
         if self.windows.iter_mut().all(|w| w.spec.app.allow_close()) {
@@ -262,6 +265,8 @@ impl Host {
                 #[cfg(target_os = "linux")]
                 self.portal.current.apply(&mut self.windows[index]);
                 self.notify(events, index, NativeEvent::Opened);
+                let id = self.windows[index].window.id();
+                self.application_event(events, ApplicationEvent::WindowOpened(id));
                 self.windows[index].spec.app.flush();
             }
             let mut did_work = false;
@@ -336,6 +341,10 @@ impl Host {
             if self.pending.is_empty() && !did_work {
                 break;
             }
+        }
+        if self.windows.is_empty() && self.pending.is_empty() && !self.application.keep_alive {
+            events.exit();
+            return Ok(());
         }
         for surface in &mut self.windows {
             if surface.spec.app.needs_frame() {

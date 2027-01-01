@@ -104,6 +104,60 @@ surface closes first. Android releases the surface on suspension. The
 next `Opened` notification supplies a new proxy for the same app.
 `WindowContext::quit` checks every window before exiting.
 
+## Keeping an application running
+
+The default host exits after the last window closes. To serve a tray,
+a menu or a background connection, use `native::Application` and keep an
+`ApplicationProxy` in that service. The proxy can open a window when no
+window exists. Application callbacks run on the event loop thread. Build
+the new window there so it can own UI-local state.
+
+```rust
+use fuju::native::{Application, ApplicationEvent, ApplicationProxy, WindowSpec};
+
+fn start(install: impl FnOnce(ApplicationProxy) -> bool + 'static) -> Result<(), String> {
+    let mut install = Some(install);
+    Application::new().on_event(move |cx, event| {
+        if let ApplicationEvent::Started = event {
+            let resident = install.take().unwrap()(cx.proxy());
+            cx.set_keep_alive(resident);
+        }
+    }).run(vec![new_window()])
+}
+
+fn new_window() -> WindowSpec {
+    WindowSpec::new("Library", |ui| { ui.text("Library"); })
+}
+
+fn reopen(proxy: &ApplicationProxy) -> Result<(), fuju::Gone> {
+    proxy.post(|cx| {
+        let first = cx.windows().next();
+        if let Some(id) = first {
+            let window = cx.window(id).unwrap();
+            window.window.set_visible(true);
+            window.window.set_minimized(false);
+            window.window.focus_window();
+        } else {
+            cx.open(new_window());
+        }
+    })
+}
+```
+
+For a platform delegate installed before startup, create the address with
+`ApplicationProxy::new(&events)` and pass the same event loop to
+`Application::launch`. An existing window can use
+`WindowContext::application()`. A menu can dispatch to
+`cx.focused_window()` through `cx.window(id)` and `WindowContext::action`.
+Use a window proxy for work that must expire with the original surface.
+
+`ApplicationEvent::WindowClosed` arrives after the window proxy expires.
+Opening a replacement in that callback keeps the application running even
+with the default policy. Android suspension releases the native surface
+but keeps its application state, with a new opening on resume. A request
+to quit checks the live windows' close guards. Finish asynchronous work
+before allowing the application to exit. `Exiting` is synchronous.
+
 ## A custom host
 
 Flush updates before reading layout. Deliver input through `App::event`
@@ -114,6 +168,7 @@ with a target and present the result. Drain `take_window_requests` after
 updates. Run requests in order, calling `allow_close` for a request to
 close and honoring a confirmed close directly. Ignore host extensions
 you do not implement. Keep all OS callbacks outside tree borrows.
+
 ## Clipboard and one-shot requests
 
 `window.copy(cx, text)` writes plain text. Pass a plain fallback, optional
