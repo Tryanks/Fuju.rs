@@ -111,7 +111,6 @@ impl View<'_> {
         self,
         name: Property,
         input: impl Input<T>,
-        layout: bool,
         set: impl Fn(&mut Node, T) + 'static,
     ) -> Self {
         self.assign(name, move |rt, scope, tree, id| {
@@ -119,7 +118,17 @@ impl View<'_> {
                 let mut tree = tree.borrow_mut();
                 if let Some(n) = tree.nodes.get_mut(id) {
                     set(n, v);
-                    tree.change(id, layout)
+                    use Property::*;
+                    match name {
+                        // Placement and semantics are applied to retained draws.
+                        Transform | Opacity | Selected | Enabled | Cursor | PointerEvents
+                        | UserScroll | Accessibility | Name => tree.changed = true,
+                        Color | Corners | Background | Gradient | Border | BorderColor
+                        | Shadows => tree.change(id, false),
+                        Width | Height | Position | Gap | Padding | Font | FontSize | Spans
+                        | TextOptions | LineHeight | TextAlign | ImageOptions | Visible
+                        | FieldOptions | ReadOnly => tree.change(id, true),
+                    }
                 }
             });
         })

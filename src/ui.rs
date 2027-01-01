@@ -770,14 +770,10 @@ impl View<'_> {
         self.prop(input, true, move |n, value| set(&mut n.style, value))
     }
     pub fn width(self, w: impl Input<f32>) -> Self {
-        self.property(Property::Width, w, true, |n, v| {
-            n.style.size.width = length(v)
-        })
+        self.property(Property::Width, w, |n, v| n.style.size.width = length(v))
     }
     pub fn height(self, h: impl Input<f32>) -> Self {
-        self.property(Property::Height, h, true, |n, v| {
-            n.style.size.height = length(v)
-        })
+        self.property(Property::Height, h, |n, v| n.style.size.height = length(v))
     }
     pub fn size(self, w: f32, h: f32) -> Self {
         self.width(w).height(h)
@@ -804,7 +800,7 @@ impl View<'_> {
         })
     }
     pub fn gap(self, gap: impl Input<f32>) -> Self {
-        self.property(Property::Gap, gap, true, |n, v| {
+        self.property(Property::Gap, gap, |n, v| {
             n.style.gap = taffy::Size {
                 width: length(v),
                 height: length(v),
@@ -812,7 +808,7 @@ impl View<'_> {
         })
     }
     pub fn padding(self, p: impl Input<f32>) -> Self {
-        self.property(Property::Padding, p, true, |n, v| {
+        self.property(Property::Padding, p, |n, v| {
             n.style.padding = taffy::Rect {
                 left: length(v),
                 right: length(v),
@@ -823,7 +819,7 @@ impl View<'_> {
     }
     /// Independent logical insets, for example the safe area of a window.
     pub fn padding_edges(self, edges: impl Input<Edges>) -> Self {
-        self.property(Property::Padding, edges, true, |n, e| {
+        self.property(Property::Padding, edges, |n, e| {
             n.style.padding = taffy::Rect {
                 left: length(e.left),
                 right: length(e.right),
@@ -850,20 +846,18 @@ impl View<'_> {
         })
     }
     pub fn position(self, p: impl Input<Point>) -> Self {
-        self.property(Property::Position, p, true, |n, v| {
+        self.property(Property::Position, p, |n, v| {
             n.style.position = taffy::Position::Absolute;
             n.style.inset.left = length(v.x);
             n.style.inset.top = length(v.y)
         })
     }
     pub fn background(self, c: impl Input<Color>) -> Self {
-        self.property(Property::Background, c, false, |n, c| n.bg = c)
+        self.property(Property::Background, c, |n, c| n.bg = c)
     }
     /// A size-relative background above the solid base and below the border.
     pub fn gradient(self, gradient: impl Input<LinearGradient>) -> Self {
-        self.property(Property::Gradient, gradient, false, |n, v| {
-            n.gradient = Some(v)
-        })
+        self.property(Property::Gradient, gradient, |n, v| n.gradient = Some(v))
     }
     pub fn hover(self, c: Color) -> Self {
         self.modify(|n| n.hot = Some(c))
@@ -872,22 +866,22 @@ impl View<'_> {
         self.modify(|n| n.active = Some(c))
     }
     pub fn color(self, c: impl Input<Color>) -> Self {
-        self.property(Property::Color, c, true, |n, c| n.color = Some(c))
+        self.property(Property::Color, c, |n, c| n.color = Some(c))
     }
     pub fn font(self, font: impl Input<Font>) -> Self {
-        self.property(Property::Font, font, true, |n, f| n.font = Some(f))
+        self.property(Property::Font, font, |n, f| n.font = Some(f))
     }
     pub fn font_size(self, px: impl Input<f32>) -> Self {
-        self.property(Property::FontSize, px, true, |n, v| {
+        self.property(Property::FontSize, px, |n, v| {
             n.font_size = Some(v.max(0.1))
         })
     }
     /// Apply styles to ranges of the text in UTF-8 bytes.
     pub fn spans(self, spans: impl Input<Vec<TextSpan>>) -> Self {
-        self.property(Property::Spans, spans, true, |n, spans| n.spans = spans)
+        self.property(Property::Spans, spans, |n, spans| n.spans = spans)
     }
     pub fn text_options(self, options: impl Input<TextOptions>) -> Self {
-        self.property(Property::TextOptions, options, true, |n, mut options| {
+        self.property(Property::TextOptions, options, |n, mut options| {
             if n.properties.line_height {
                 options.line_height = n.text_options.line_height;
             }
@@ -909,12 +903,12 @@ impl View<'_> {
         })
     }
     pub fn line_height(self, px: impl Input<f32>) -> Self {
-        self.property(Property::LineHeight, px, true, |n, height| {
+        self.property(Property::LineHeight, px, |n, height| {
             n.text_options.line_height = Some(height)
         })
     }
     pub fn text_align(self, align: impl Input<TextAlign>) -> Self {
-        self.property(Property::TextAlign, align, true, |n, align| {
+        self.property(Property::TextAlign, align, |n, align| {
             n.text_options.align = align
         })
     }
@@ -949,64 +943,52 @@ impl View<'_> {
         })
     }
     pub fn corners(self, value: impl Input<Corners>) -> Self {
-        self.property(Property::Corners, value, false, |n, c| n.corners = c)
+        self.property(Property::Corners, value, |n, c| n.corners = c)
     }
     pub fn borders(self, widths: impl Input<Edges>, color: impl Input<Color>) -> Self {
-        self.property(Property::Border, widths, false, |n, w| n.border = w)
-            .property(Property::BorderColor, color, false, |n, c| {
-                n.border_color = c
-            })
+        self.property(Property::Border, widths, |n, w| n.border = w)
+            .property(Property::BorderColor, color, |n, c| n.border_color = c)
     }
     pub fn shadows(self, value: impl Input<Vec<BoxShadow>>) -> Self {
-        self.property(Property::Shadows, value, false, |n, mut s| {
+        self.property(Property::Shadows, value, |n, mut s| {
             let suffix = n.shadows.len() - n.properties.appended_shadows;
             s.extend_from_slice(&n.shadows[suffix..]);
             n.shadows = s;
         })
     }
     pub fn image_options(self, value: impl Input<ImageOptions>) -> Self {
-        self.property(Property::ImageOptions, value, true, |n, o| {
-            n.image_options = o
-        })
+        self.property(Property::ImageOptions, value, |n, o| n.image_options = o)
     }
     pub fn radius(self, r: impl Input<f32>) -> Self {
-        self.property(Property::Corners, r, false, |n, v| {
-            n.corners = Corners::all(v)
-        })
+        self.property(Property::Corners, r, |n, v| n.corners = Corners::all(v))
     }
     pub fn opacity(self, v: impl Input<f32>) -> Self {
-        self.property(Property::Opacity, v, false, |n, v| {
-            n.opacity = v.clamp(0., 1.)
-        })
+        self.property(Property::Opacity, v, |n, v| n.opacity = v.clamp(0., 1.))
     }
     pub fn transform(self, m: impl Input<Affine>) -> Self {
-        self.property(Property::Transform, m, false, |n, v| n.transform = v)
+        self.property(Property::Transform, m, |n, v| n.transform = v)
     }
     pub fn clip(self) -> Self {
         self.modify(|n| n.clip = true)
     }
     pub fn visible(self, v: impl Input<bool>) -> Self {
-        self.property(Property::Visible, v, true, |n, v| n.hidden = !v)
+        self.property(Property::Visible, v, |n, v| n.hidden = !v)
     }
     pub fn selected(self, v: impl Input<bool>) -> Self {
-        self.property(Property::Selected, v, false, |n, v| n.selected = v)
+        self.property(Property::Selected, v, |n, v| n.selected = v)
     }
     pub fn enabled(self, v: impl Input<bool>) -> Self {
-        self.property(Property::Enabled, v, false, |n, v| n.enabled = v)
+        self.property(Property::Enabled, v, |n, v| n.enabled = v)
     }
     pub fn cursor(self, cursor: impl Input<Cursor>) -> Self {
-        self.property(Property::Cursor, cursor, false, |n, c| n.cursor = Some(c))
+        self.property(Property::Cursor, cursor, |n, c| n.cursor = Some(c))
     }
     pub fn pointer_events(self, mode: impl Input<PointerEvents>) -> Self {
-        self.property(Property::PointerEvents, mode, false, |n, m| {
-            n.pointer_events = m
-        })
+        self.property(Property::PointerEvents, mode, |n, m| n.pointer_events = m)
     }
     /// Disable user scrolling while allowing programmatic movement.
     pub fn user_scroll(self, enabled: impl Input<bool>) -> Self {
-        self.property(Property::UserScroll, enabled, false, |n, b| {
-            n.user_scroll = b
-        })
+        self.property(Property::UserScroll, enabled, |n, b| n.user_scroll = b)
     }
     /// Positive indices precede ordinary tab stops. Negative indices opt out
     /// of tab traversal while remaining focusable by code.
@@ -1021,7 +1003,7 @@ impl View<'_> {
     }
     /// Metadata for the platform accessibility tree. The visual layout is unchanged.
     pub fn accessibility(self, info: impl Input<Accessibility>) -> Self {
-        self.property(Property::Accessibility, info, false, |n, info| {
+        self.property(Property::Accessibility, info, |n, info| {
             n.access = Some(Arc::new(info))
         })
     }
@@ -1052,7 +1034,7 @@ impl View<'_> {
         self.modify(|n| n.key = id.into())
     }
     pub fn field_options(self, options: impl Input<FieldOptions>) -> Self {
-        self.property(Property::FieldOptions, options, true, |n, mut options| {
+        self.property(Property::FieldOptions, options, |n, mut options| {
             if let Some(e) = &mut n.editor {
                 if n.properties.read_only {
                     options.read_only = e.options.read_only;
@@ -1065,7 +1047,7 @@ impl View<'_> {
         })
     }
     pub fn read_only(self, read_only: impl Input<bool>) -> Self {
-        self.property(Property::ReadOnly, read_only, true, |n, read_only| {
+        self.property(Property::ReadOnly, read_only, |n, read_only| {
             if let Some(e) = &mut n.editor {
                 e.options.read_only = read_only;
                 if read_only && e.is_composing() {

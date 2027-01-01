@@ -225,3 +225,49 @@ fn component_defaults_cannot_overwrite_later_application_properties() {
     assert_eq!(field.font.weight, 660);
     assert_eq!(field.font.size, 18.);
 }
+
+#[test]
+fn a_fade_and_transform_reuse_local_paint_and_tint_keeps_text_measurements() {
+    struct Metrics(Rc<Cell<usize>>);
+    impl TextSystem for Metrics {
+        fn measure(&self, text: &str, font: &Font) -> fuju::TextMetrics {
+            self.0.set(self.0.get() + 1);
+            fuju::TestFonts.measure(text, font)
+        }
+    }
+    let measures = Rc::new(Cell::new(0));
+    let paints = Rc::new(Cell::new(0));
+    let mut signals = None;
+    let mut app = App::with_text_system(Metrics(measures.clone()), |ui| {
+        let progress = ui.state(1.);
+        let ink = ui.state(Color::BLACK);
+        ui.element(Dial(paints.clone()))
+            .size(42., 38.)
+            .opacity(progress)
+            .transform(progress.select(|p| Affine::translate(12.75 * p, 4.)));
+        ui.column(|ui| {
+            ui.text("Slide");
+        })
+        .color(ink);
+        signals = Some((progress, ink));
+    });
+    app.scene();
+    let first = measures.get();
+    let (progress, ink) = signals.unwrap();
+    app.update(|cx| {
+        progress.set(cx, 0.5);
+        ink.set(cx, Color::WHITE);
+    });
+    let scene = app.scene();
+    assert_eq!(scene.items[1].opacity, 0.5);
+    assert_eq!(scene.items[1].transform.tx, 6.375);
+    assert!(scene.items.iter().any(|i| matches!(
+        &i.paint,
+        Paint::Text {
+            color: Color::WHITE,
+            ..
+        }
+    )));
+    assert_eq!(paints.get(), 1);
+    assert_eq!(measures.get(), first);
+}
