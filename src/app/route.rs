@@ -594,8 +594,13 @@ impl App {
     pub(super) fn focus_from_pointer(&mut self, path: &[NodeId], touch: bool) {
         let tree = self.tree.borrow();
         let mut focus = None;
+        let mut action = false;
         for &id in path {
             let Some(n) = tree.nodes.get(id) else { return };
+            if !n.focus_on_press {
+                return;
+            }
+            action |= n.clickable;
             if n.focusable {
                 focus = Some(id);
                 break;
@@ -607,6 +612,11 @@ impl App {
             {
                 return;
             }
+        }
+        // An inline suggestion can act on the marked text. Blurring on
+        // pointer down would dismiss it before the activation arrives.
+        if action && focus.is_none() {
+            return;
         }
         drop(tree);
         if touch

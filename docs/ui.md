@@ -92,6 +92,12 @@ window coordinates before this box's own layout offset.
 
 Register `on_capture` for interception and `on_event` for bubbling. Wheel events only bubble. `cx.event_info()` supplies window coordinates, target and current node IDs, pointer kind, modifiers and click count. Use `cx.capture_pointer()` on a primary press to take the capture, or `cx.prevent_default()` to suppress default handling while allowing other listeners to run. Decorate a subtree with `pointer_events(PointerEvents::None)` to let pointer hits through it. Set a cursor with `View::cursor` or implement `Element::cursor` for a region within an element. A handler returns true to consume its event. Pointer positions arrive in element coordinates. Primary presses capture movement through release or cancellation. An `on_activate` surface is keyboard focusable. Tab and Shift+Tab traverse the current scope. Use `role`, `name`, `selected` and `enabled` to describe the control independently of its drawing. Use `View::interaction()` to read hover, press and focus state for a custom presentation.
 
+On a toolbar button, use `.on_activate(…).focus_on_press(false)` to keep
+the current selection and composition while clicking or tapping. The
+button still participates in keyboard navigation. A lower-level
+`Presentation` with `clickable` set and no focusable target on the path
+also leaves focus alone. Pressing an empty area clears focus.
+
 To observe the whole window, use `ui.window().input()`. It reports the most recent device, modifiers and IDs of the focused, hovered and pressed views. Focus identifies the logical target even while the window is inactive. Check `window.info()` for window focus. During event handling use `cx.event_info()` for that event's coordinates. The signals describe the result after dispatch.
 
 The pointer position and the active drag are separate signals. A preview can stay mounted while crossing drop targets or when scrolling removes its source.
