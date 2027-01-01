@@ -25,6 +25,7 @@ pub(crate) struct Keyboard {
     peer: GlobalRef,
     pub(in crate::native) mirror: InputMirror,
     caret: Option<Rect>,
+    handles_back: bool,
 }
 
 impl Keyboard {
@@ -52,10 +53,25 @@ impl Keyboard {
             peer,
             mirror: InputMirror::default(),
             caret: None,
+            handles_back: false,
         })
     }
 
     pub fn sync(&mut self, app: &App) -> Result<(), String> {
+        let handles_back = app.can_go_back();
+        if self.handles_back != handles_back {
+            with_context(|env, _| {
+                env.call_method(
+                    &self.peer,
+                    "back",
+                    "(Z)V",
+                    &[JValue::Bool(handles_back.into())],
+                )?;
+                Ok(())
+            })
+            .ok_or("Failed to update Android Back registration")?;
+            self.handles_back = handles_back;
+        }
         let last = self.mirror.current.as_ref().map(|(id, _)| *id);
         if self.mirror.refresh(app) {
             self.caret = None;
@@ -188,6 +204,10 @@ extern "system" fn deliver(
                     env.get_string(&value).ok().map(Into::into)
                 },
             ),
+            4 => {
+                let _ = events.send_event(HostEvent(Message::AndroidBack(id)));
+                return;
+            }
             _ => return,
         };
         let _ = events.send_event(HostEvent(Message::TextInput(id, update)));

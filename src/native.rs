@@ -158,6 +158,8 @@ enum Message {
     EditCommand(i64, i64, TextCommand),
     #[cfg(any(target_vendor = "apple", target_os = "windows"))]
     Environment(WindowId),
+    #[cfg(target_os = "android")]
+    AndroidBack(i64),
     #[cfg(target_os = "linux")]
     Preferences(environment::Desktop),
     Access(Access),
@@ -831,6 +833,18 @@ impl ApplicationHandler<HostEvent> for Host {
                     for s in &mut host.windows {
                         desktop.apply(s);
                         s.spec.app.flush();
+                    }
+                    return Ok(());
+                }
+                #[cfg(target_os = "android")]
+                Message::AndroidBack(id) => {
+                    if let Some(surface) = host
+                        .windows
+                        .iter_mut()
+                        .find(|s| s.keyboard.as_ref().is_some_and(|k| k.id == id))
+                    {
+                        surface.spec.app.go_back();
+                        surface.after_input();
                     }
                     return Ok(());
                 }

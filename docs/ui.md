@@ -197,6 +197,23 @@ Use `drag_source` to turn a press into a typed drag after movement, or after a t
 
 A host can use `App::drag_external`, `drop_external` and `cancel_drag` for payloads supplied by the platform. File paths on desktop use `Vec<PathBuf>`. The window receives each group reported by its host. The winit adapter reports one path at a time.
 
+### System Back
+
+Use `view.on_back(enabled, handler)` when a screen owns a navigation
+stack. A handler on `ui.root()` is available throughout the window except
+across a modal focus boundary. Pass a binding for `enabled`, for example
+`history.select(|items| !items.is_empty())`. The host uses
+`app.can_go_back()` after flushing to decide whether to intercept system
+Back. `app.go_back()` returns false at the root destination.
+
+A Back request first goes to the top interactive popup. It follows
+`dismiss_on_escape`. A protected popup prevents navigation underneath it.
+With no popup, Back leaves full screen, then on a subsequent request it
+walks the focus path from the focused element up to the root. The first
+enabled handler wins. A plain BrowserBack key follows the same rule if
+the key was left unhandled. `view.on_action_when` supplies conditional
+handling for an application's own action types too.
+
 ### Popups
 
 A popup owns an independent focus scope. Call `ui.popup(open, Some(anchor), build)` to align it to the anchor or pass `None` for a centered dialog. The popup keeps its logical parent's font and color and is arranged against the window. It flips above the anchor if needed. The first focusable descendant receives focus. Escape or an outside press closes the popup. Closing restores the previous focus if that element still exists.

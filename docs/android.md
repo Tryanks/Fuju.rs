@@ -76,6 +76,16 @@ With the input connection installed, Android 11 and later publish
 still receives hardware keys, but has no surrounding text or composition
 support through an Android input connection.
 
+## System Back
+
+Include the core Java sources described above and leave the
+[platform Back callback](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture)
+enabled in the manifest. The input host registers a callback only while a
+popup, full screen or an enabled [Back handler](ui.md#system-back) needs it.
+The keyboard can close first. When the application has reached its root,
+Android handles the next Back gesture. A custom host can also dispatch
+`App::go_back` on its UI thread.
+
 ## Images and files on the clipboard
 
 Include [FujuClipboard.java](../android/core/src/main/java/rs/fuju/FujuClipboard.java)
