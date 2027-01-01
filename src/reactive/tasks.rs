@@ -18,6 +18,7 @@ type Notify = Arc<dyn Fn() + Send + Sync>;
 
 enum Work {
     Delivery(InboxId, Message),
+    Release(InboxId),
     Poll(TaskId),
     Painted(u64),
 }
@@ -61,21 +62,47 @@ impl Dispatch {
     }
 }
 
+// Only addresses hold a strong reference. A worker can release the last
+// one, but the callback and its captures must be dropped on the UI thread.
+struct Sender {
+    queue: Weak<Dispatch>,
+    id: InboxId,
+    closed: AtomicBool,
+}
+
+impl Sender {
+    fn dispatch(&self) -> Option<Arc<Dispatch>> {
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        self.queue
+            .upgrade()
+            .filter(|d| !d.closed.load(Ordering::Acquire))
+    }
+}
+
+impl Drop for Sender {
+    fn drop(&mut self) {
+        // All sends borrow an address, so this follows every delivery.
+        if let Some(dispatch) = self.dispatch() {
+            dispatch.push(Work::Release(self.id));
+        }
+    }
+}
+
 /// A thread-safe, weak address of a UI callback. No widget, value or runtime
 /// is retained. Delivery is FIFO across addresses in the same runtime.
+/// Dropping the last address schedules the callback for release after its
+/// queued messages. Disposing the scope closes the receiver immediately.
 pub struct Addr<M> {
-    queue: Weak<Dispatch>,
-    alive: Weak<()>,
-    id: InboxId,
+    sender: Arc<Sender>,
     marker: std::marker::PhantomData<fn(M)>,
 }
 
 impl<M> Clone for Addr<M> {
     fn clone(&self) -> Self {
         Self {
-            queue: self.queue.clone(),
-            alive: self.alive.clone(),
-            id: self.id,
+            sender: self.sender.clone(),
             marker: self.marker,
         }
     }
@@ -85,29 +112,30 @@ impl<M: Send + 'static> Addr<M> {
     /// Enqueues a message, or returns it if the receiver has already closed.
     /// Disposing the receiver before delivery discards already queued messages.
     pub fn send(&self, message: M) -> Result<(), M> {
-        let Some(dispatch) = self.queue.upgrade() else {
+        let Some(dispatch) = self.sender.dispatch() else {
             return Err(message);
         };
-        if dispatch.closed.load(Ordering::Acquire) || self.alive.strong_count() == 0 {
-            return Err(message);
-        }
-        dispatch.push(Work::Delivery(self.id, Box::new(message)));
+        dispatch.push(Work::Delivery(self.sender.id, Box::new(message)));
         Ok(())
     }
 
     pub fn is_closed(&self) -> bool {
-        self.alive.strong_count() == 0
-            || self
-                .queue
-                .upgrade()
-                .is_none_or(|d| d.closed.load(Ordering::Acquire))
+        self.sender.dispatch().is_none()
     }
 }
 
 struct Inbox {
     scope: ScopeId,
     callback: Callback,
-    _live: Arc<()>,
+    sender: Weak<Sender>,
+}
+
+impl Drop for Inbox {
+    fn drop(&mut self) {
+        if let Some(sender) = self.sender.upgrade() {
+            sender.closed.store(true, Ordering::Release);
+        }
+    }
 }
 
 struct TaskWake {
@@ -202,7 +230,7 @@ impl Mailbox {
         }
     }
 
-    pub(super) fn cancel(&mut self, tasks: HashSet<TaskId>, inboxes: Vec<InboxId>) {
+    pub(super) fn cancel(&mut self, tasks: HashSet<TaskId>, inboxes: HashSet<InboxId>) {
         for id in tasks {
             self.tasks.remove(id);
         }
@@ -237,18 +265,20 @@ impl Runtime {
         mut receive: impl FnMut(&mut Cx<'_>, M) + 'static,
     ) -> Addr<M> {
         self.check_scope(scope);
-        let live = Arc::new(());
-        let alive = Arc::downgrade(&live);
         let id = self.mailbox.inboxes.insert(Inbox {
             scope,
-            _live: live,
+            sender: Weak::new(),
             callback: Box::new(move |cx, value| receive(cx, *value.downcast::<M>().unwrap())),
         });
-        self.scopes[scope.key].inboxes.push(id);
-        Addr {
+        let sender = Arc::new(Sender {
             queue: Arc::downgrade(&self.mailbox.dispatch),
-            alive,
             id,
+            closed: AtomicBool::new(false),
+        });
+        self.mailbox.inboxes[id].sender = Arc::downgrade(&sender);
+        self.scopes[scope.key].inboxes.insert(id);
+        Addr {
+            sender,
             marker: std::marker::PhantomData,
         }
     }
@@ -283,6 +313,11 @@ impl Runtime {
                     self.mailbox.inboxes.reattach(key, inbox);
                     if !self.is_alive(self.mailbox.inboxes[key].scope) {
                         self.mailbox.inboxes.remove(key);
+                    }
+                }
+                Work::Release(key) => {
+                    if let Some(inbox) = self.mailbox.inboxes.remove(key) {
+                        self.scopes[inbox.scope.key].inboxes.remove(&key);
                     }
                 }
                 Work::Painted(id) => self.run_timer(id, std::time::Duration::ZERO),

@@ -390,8 +390,11 @@ geometry and bindings for that batch before taking any messages posted
 during delivery. A producer can keep a stream going without extending a
 layout pass. For bulk work, batch records before posting. The inbox has
 no capacity limit.
-A closed address returns the message to the sender. Closing the receiver
-also discards undelivered messages.
+
+Dropping the last address schedules the callback and its captures for
+release on the UI thread, after messages already in the queue. Disposing
+the receiver's scope closes the address immediately and discards any
+undelivered messages. A send to a closed address returns the message.
 
 `ui.task(future)` and `cx.task(future)` poll a local future on the UI
 thread. Use an inbox to apply results. Keep blocking work off that

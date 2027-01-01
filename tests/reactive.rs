@@ -575,3 +575,30 @@ fn retiring_a_collection_wakes_a_window_that_only_observes_an_entry() {
     assert_eq!(rendered.get(), None);
     assert!(!rt.has_pending());
 }
+
+#[test]
+fn the_last_sender_releases_its_callback_after_the_last_delivery() {
+    let mut rt = Runtime::new();
+    let root = rt.root();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let log = calls.clone();
+    let captured = Rc::new(());
+    let weak = Rc::downgrade(&captured);
+    let address = rt.inbox(root, move |_, n: u32| {
+        let _keep = &captured;
+        log.borrow_mut().push(n);
+    });
+    let other = address.clone();
+    address.send(1).unwrap();
+    drop(address);
+    rt.flush();
+    assert!(weak.upgrade().is_some());
+    std::thread::spawn(move || other.send(2).unwrap())
+        .join()
+        .unwrap();
+    rt.flush();
+    assert_eq!(*calls.borrow(), [1, 2]);
+    assert!(weak.upgrade().is_none());
+    assert!(!rt.has_pending());
+    assert!(rt.is_alive(root));
+}

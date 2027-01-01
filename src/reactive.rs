@@ -60,7 +60,7 @@ struct Scope {
     observers: Vec<ObserverId>,
     tasks: HashSet<TaskId>,
     clock_owner: OnceCell<Rc<()>>,
-    inboxes: Vec<InboxId>,
+    inboxes: HashSet<InboxId>,
     cleanup: Vec<Cleanup>,
 }
 
