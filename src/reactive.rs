@@ -22,7 +22,7 @@ use slotmap::{SlotMap, new_key_type};
 use std::{
     any::Any,
     cell::{Cell, OnceCell},
-    collections::HashSet,
+    collections::BTreeSet,
     fmt,
     hash::{Hash, Hasher},
     marker::PhantomData,
@@ -55,12 +55,14 @@ type Cleanup = Box<dyn FnOnce(&mut Tx)>;
 #[derive(Default)]
 struct Scope {
     parent: Option<OwnerId>,
-    children: HashSet<OwnerId>,
+    // Teardown can run user destructors. Iteration by slot key keeps
+    // identical scope histories reproducible even when slots are reused.
+    children: BTreeSet<OwnerId>,
     values: Vec<ValueId>,
     observers: Vec<ObserverId>,
-    tasks: HashSet<TaskId>,
+    tasks: BTreeSet<TaskId>,
     clock_owner: OnceCell<Rc<()>>,
-    inboxes: HashSet<InboxId>,
+    inboxes: BTreeSet<InboxId>,
     cleanup: Vec<Cleanup>,
 }
 

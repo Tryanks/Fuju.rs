@@ -2,7 +2,7 @@ use super::{Cx, InboxId, Runtime, ScopeId, TaskId};
 use slotmap::SlotMap;
 use std::{
     any::Any,
-    collections::{HashSet, VecDeque},
+    collections::{BTreeSet, VecDeque},
     future::Future,
     pin::Pin,
     sync::{
@@ -230,7 +230,7 @@ impl Mailbox {
         }
     }
 
-    pub(super) fn cancel(&mut self, tasks: HashSet<TaskId>, inboxes: HashSet<InboxId>) {
+    pub(super) fn cancel(&mut self, tasks: BTreeSet<TaskId>, inboxes: BTreeSet<InboxId>) {
         for id in tasks {
             self.tasks.remove(id);
         }
