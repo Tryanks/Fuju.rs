@@ -17,6 +17,7 @@ native = [
     "dep:arboard",
     "dep:clipboard-win",
     "dep:wgpu",
+    "dep:swash",
     "dep:windows",
     "dep:windows-core",
     "dep:pollster",
@@ -84,6 +85,7 @@ image = { version = "0.25", default-features = false, optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 cosmic-text = "0.19"
+swash = { version = "0.2", default-features = false, features = ["scale"], optional = true }
 wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "gles", "wgsl"], optional = true }
 pollster = { version = "0.4", optional = true }
 

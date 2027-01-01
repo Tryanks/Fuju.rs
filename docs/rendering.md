@@ -135,10 +135,12 @@ color. Native pipelines blend in the sRGB transfer curve with source factor
 one and destination factor one minus source alpha.
 
 Paths are rasterized to coverage on the CPU. DirectWrite's text gamma
-correction applies to glyphs only. On Apple and Windows the renderer caches
-shaped runs and packs glyphs into monochrome and color atlas pages. The
-glyph key includes the fallback face, glyph, raster scale and a quarter-pixel
-offset on each axis. The wgpu renderer caches rasterized text runs.
+correction applies to glyphs only. All native renderers cache shaped
+runs and pack glyphs into monochrome and color atlas pages. The glyph key
+includes the fallback face, glyph, raster scale and a quarter-pixel offset
+on each axis. Long lines keep their full shaping context. Each frame only
+needs glyphs near the clip, so horizontal scrolling can reveal text far
+beyond the device's maximum texture width.
 
 ## Capture and offscreen drawing
 
