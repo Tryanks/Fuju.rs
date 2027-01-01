@@ -1,6 +1,7 @@
 //! Paragraph geometry belongs to the core. Each platform measures and draws
 //! the same single-line runs, using its own shaping and fallback fonts.
 mod reflow;
+mod wrap;
 use super::{TextMetrics, TextSystem};
 use crate::{Canvas, Color, Font, Paint, Point, Rect, Size};
 pub(crate) use reflow::Revision as TextRevision;
@@ -589,64 +590,6 @@ impl<'a> Paragraph<'a> {
                 .collect();
         }
         runs
-    }
-
-    fn layout(&self, out: &mut TextLayout, width: f32, more: bool) {
-        let full = self.shape(0..self.text.len());
-        let measured: f32 = full.iter().map(|r| r.metrics.width).sum();
-        if self.text.is_empty() || measured <= width || !self.options.wrap {
-            let clip = measured > width || (more && out.lines.len() + 1 == self.options.max_lines);
-            self.push(out, 0..self.text.len(), full, width, clip);
-            return;
-        }
-
-        // Wrap in logical order using the advances of complete clusters.
-        // Never use the visual gap across a bidi boundary as a word width.
-        let mut advances = Vec::new();
-        for run in &full {
-            for (i, g) in run.text.grapheme_indices(true) {
-                let next = i + g.len();
-                advances.push((
-                    run.range.start - self.start + next,
-                    (run.metrics.x(next) - run.metrics.x(i)).abs(),
-                ));
-            }
-        }
-        advances.sort_unstable_by_key(|v| v.0);
-        let mut breaks = unicode_linebreak::linebreaks(self.text)
-            .map(|(i, _)| i)
-            .peekable();
-        let mut start = 0;
-        let mut index = 0;
-        while index < advances.len() {
-            let mut at = index;
-            let mut legal = index;
-            let mut length = 0.;
-            while let Some(&(end, advance)) = advances.get(at) {
-                if at > index && length + advance > width + 0.000_976_562_5 + width * 0.000_001 {
-                    break;
-                }
-                length += advance;
-                at += 1;
-                while let Some(pos) = breaks.next_if(|&pos| pos <= end) {
-                    if pos == end {
-                        legal = at;
-                    }
-                }
-            }
-            if at < advances.len() && legal > index {
-                at = legal;
-            }
-            let end = advances[at - 1].0;
-            let last = out.lines.len() + 1 == self.options.max_lines;
-            let clip = last && (more || end < self.text.len());
-            self.push(out, start..end, self.shape(start..end), width, clip);
-            if last {
-                break;
-            }
-            start = end;
-            index = at;
-        }
     }
 
     fn push(

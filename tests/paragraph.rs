@@ -209,3 +209,30 @@ fn changing_one_paragraph_preserves_surrounding_runs_and_old_geometry() {
         assert_eq!(line.runs[0].range, fresh.runs[0].range);
     }
 }
+
+#[test]
+fn appending_to_a_long_wrapped_run_measures_only_short_changed_fragments() {
+    use std::{cell::Cell, rc::Rc};
+    struct Probe(Rc<Cell<usize>>);
+    impl TextSystem for Probe {
+        fn measure(&self, text: &str, font: &Font) -> TextMetrics {
+            assert!(text.len() < 1024);
+            self.0.set(self.0.get() + text.len());
+            TestFonts.measure(text, font)
+        }
+    }
+    let bytes = Rc::new(Cell::new(0));
+    let mut source = None;
+    let mut app = App::with_text_system(Probe(bytes.clone()), |ui| {
+        let body = (0..512).map(|i| format!("id{i} 木🪷 ")).collect::<String>();
+        let text = ui.state(body);
+        source = Some(text);
+        ui.text(text).wrap().width(170.).test_id("body");
+    });
+    app.flush();
+    bytes.set(0);
+    app.update(|cx| source.unwrap().update(cx, |s| s.push_str("done")));
+    assert!(bytes.get() < 1024);
+    let layout = app.text_geometry(app.find("body").unwrap()).unwrap().layout;
+    assert!(layout.lines.last().unwrap().text.ends_with("done"));
+}

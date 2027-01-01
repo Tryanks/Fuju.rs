@@ -40,37 +40,13 @@ impl Node {
                 .filter(|s| s.as_ref() == content.as_ref())
                 .cloned()
                 .unwrap_or_else(|| content.as_ref().into());
-            let revision = TextRevision {
-                text,
-                width,
-                options,
-            };
-            if !self.text_revision.as_ref().is_some_and(|old| {
-                revision.reflow(
-                    old,
-                    &mut self.text_layout,
-                    fonts,
-                    &self.inherited_font,
-                    &self.spans,
-                )
-            }) {
-                self.text_layout = Rc::new(TextLayout::styled(
-                    fonts,
-                    &revision.text,
-                    &self.inherited_font,
-                    width,
-                    options,
-                    &self.spans,
-                ));
-            }
-            if self.text_layout.lines.len() > 1 {
-                match self.text_revision.as_deref_mut() {
-                    Some(old) => *old = revision,
-                    None => self.text_revision = Some(Box::new(revision)),
-                }
-            } else {
-                self.text_revision = None;
-            }
+            TextRevision::new(text, width, options).typeset(
+                &mut self.text_revision,
+                &mut self.text_layout,
+                fonts,
+                &self.inherited_font,
+                &self.spans,
+            );
         }
         self.text_width = width;
         self.redraw = true;

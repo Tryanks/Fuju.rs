@@ -1,16 +1,118 @@
 //! Keep only complete paragraphs. A change inside a line can affect the
 //! paragraph direction, shaping on either side and every following wrap.
 use super::*;
-use std::rc::Rc;
+use crate::text::RunKey;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 pub(crate) struct Revision {
-    pub text: Arc<str>,
-    pub width: f32,
-    pub options: TextOptions,
+    text: Arc<str>,
+    width: f32,
+    options: TextOptions,
+    history: Option<Box<History>>,
+}
+
+// Very long wrapped paragraphs can have thousands of unchanged lines.
+// Reuse only identical requests. Keep one bounded history per long view,
+// and never send an unmasked password through it.
+#[derive(Default)]
+struct History {
+    runs: HashMap<RunKey, (TextMetrics, bool)>,
+    bytes: usize,
+}
+
+struct Measuring<'a> {
+    system: &'a dyn TextSystem,
+    history: RefCell<Box<History>>,
+}
+
+impl TextSystem for Measuring<'_> {
+    fn measure(&self, text: &str, font: &Font) -> TextMetrics {
+        if text.is_empty() || text.len() > 2048 {
+            return self.system.measure(text, font);
+        }
+        let key = RunKey::new(&Arc::from(text), font);
+        if let Some((hit, used)) = self.history.borrow_mut().runs.get_mut(&key) {
+            *used = true;
+            return hit.clone();
+        }
+        let result = self.system.measure(text, font);
+        let mut history = self.history.borrow_mut();
+        let bytes = text.len() + size_of_val(result.carets.as_slice());
+        if history.bytes + bytes <= 4 * 1024 * 1024 && history.runs.len() < 4096 {
+            history.bytes += bytes;
+            history.runs.insert(key, (result.clone(), true));
+        }
+        result
+    }
 }
 
 impl Revision {
-    pub fn reflow(
+    pub fn new(text: Arc<str>, width: f32, options: TextOptions) -> Self {
+        Self {
+            text,
+            width,
+            options,
+            history: None,
+        }
+    }
+    pub fn typeset(
+        mut self,
+        previous: &mut Option<Box<Self>>,
+        layout: &mut Rc<TextLayout>,
+        system: &dyn TextSystem,
+        font: &Font,
+        spans: &[TextSpan],
+    ) {
+        if previous.as_ref().is_some_and(|p| {
+            p.width == self.width && p.options == self.options && p.text == self.text
+        }) {
+            return;
+        }
+        let measure = (self.text.len() > 4096 && self.options.wrap).then(|| Measuring {
+            system,
+            history: RefCell::new(
+                previous
+                    .as_mut()
+                    .and_then(|p| p.history.take())
+                    .unwrap_or_default(),
+            ),
+        });
+        let system = measure.as_ref().map_or(system, |m| m as &dyn TextSystem);
+        if !previous
+            .as_ref()
+            .is_some_and(|old| self.reflow(old, layout, system, font, spans))
+        {
+            *layout = Rc::new(TextLayout::styled(
+                system,
+                &self.text,
+                font,
+                self.width,
+                self.options,
+                spans,
+            ));
+        }
+        if layout.lines.len() > 1 {
+            self.history = measure.map(|m| {
+                // Drop stale measurements without periodically throwing away
+                // the whole stable prefix when the budget fills.
+                let mut history = m.history.into_inner();
+                history.runs.retain(|_, (_, used)| std::mem::take(used));
+                history.bytes = history
+                    .runs
+                    .iter()
+                    .map(|(k, (v, _))| k.text.len() + size_of_val(v.carets.as_slice()))
+                    .sum();
+                history
+            });
+            match previous.as_deref_mut() {
+                Some(old) => *old = self,
+                None => *previous = Some(Box::new(self)),
+            }
+        } else {
+            *previous = None;
+        }
+    }
+    fn reflow(
         &self,
         previous: &Self,
         layout: &mut Rc<TextLayout>,
@@ -20,9 +122,6 @@ impl Revision {
     ) -> bool {
         if previous.width != self.width || previous.options != self.options {
             return false;
-        }
-        if previous.text == self.text {
-            return true;
         }
         if layout.truncated || layout.lines.len() < 2 || self.options.max_lines != usize::MAX {
             return false;
