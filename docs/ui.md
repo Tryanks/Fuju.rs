@@ -4,6 +4,29 @@
 
 Pass a function taking `&mut Ui` to the host. Ordinary helper functions execute during construction. The function can borrow other stack data while it constructs children. A stored event handler, binding or row template owns its captures.
 
+A component can return its root `View<'_>` for the caller to modify.
+For named properties the last setter wins, even if an earlier value was
+a binding. Setting a full font replaces a previous size override. Setting
+only the size keeps the inherited family and weight. The same ordering
+applies to text options and field options. Event handlers accumulate in
+declaration order until one handles the event.
+
+```rust
+use fuju::prelude::*;
+
+fn heading<'a>(ui: &'a mut Ui, title: impl TextInput) -> View<'a> {
+    ui.text(title).font_size(22.).line_height(30.)
+}
+
+fn section(ui: &mut Ui) {
+    heading(ui, "Delivery").font_size(18.).color(Color::hex(0x175044));
+}
+```
+
+Raw `layout` and `layout_with` closures can edit any Taffy field. Give
+each field a single writer when using these closures. A later execution
+of a raw binding applies its edits directly to the style.
+
 For conditional structure, `show` mounts a branch while a boolean input is true. `switch` keeps the current branch until its key changes. For example, a side panel can switch on an optional document ID. A new ID disposes the previous branch and its resources before building the next one.
 
 Use `row`, `column`, `grid` and `stack` for layout. A row arranges children horizontally. A stack overlays direct children in the first grid cell. Use `grow` to take free space, `fill` for the full parent size and `wrap` for wrapping text. A scrolling region needs a bounded height. Use `height` for a fixed viewport or `grow` inside a bounded column. Access the underlying Taffy style with `View::layout`. Layout rounding is disabled. Coordinates, offsets, font sizes and padding are logical pixels.

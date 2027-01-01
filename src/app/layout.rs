@@ -218,7 +218,10 @@ impl Tree {
     }
     fn prepare(&mut self, id: NodeId, font: Font, color: Color, in_stack: bool) -> bool {
         let n = &mut self.nodes[id];
-        let font = n.font.clone().unwrap_or(font);
+        let mut font = n.font.clone().unwrap_or(font);
+        if let Some(size) = n.font_size {
+            font.size = size;
+        }
         let color = n.color.unwrap_or(color);
         if n.inherited_font != font {
             n.inherited_font = font.clone();

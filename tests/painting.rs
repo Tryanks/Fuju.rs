@@ -169,3 +169,59 @@ fn a_secondary_capture_crops_local_clips_without_consuming_the_pending_frame() {
     assert!(!app.needs_frame());
     assert_eq!(runs.get(), 1);
 }
+
+#[test]
+fn component_defaults_cannot_overwrite_later_application_properties() {
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let base = ui.state(20.);
+        let family = ui.state(Font {
+            family: "First".into(),
+            weight: 660,
+            ..Font::default()
+        });
+        let fields = ui.state(FieldOptions::default());
+        let style = ui.state(TextOptions::default());
+        let value = ui.state("abc".to_owned());
+        ui.column(|ui| {
+            ui.text_field(value)
+                .width(base)
+                .width(115.)
+                .name(bind(move |rx| format!("inner {}", base.get(rx))))
+                .name("Outer")
+                .font_size(18.)
+                .field_options(fields)
+                .read_only(true)
+                .text_options(style)
+                .text_align(TextAlign::Center)
+                .line_height(33.)
+                .test_id("subject");
+        })
+        .font(family);
+        handles = Some((base, family, fields, style));
+    });
+    app.scene();
+    let (base, family, fields, style) = handles.unwrap();
+    let id = app.find("subject").unwrap();
+    app.update(|cx| base.set(cx, 204.));
+    assert_eq!(app.bounds(id).unwrap().width, 115.);
+    assert!(
+        app.semantics()
+            .iter()
+            .any(|n| n.id == id && n.name == "Outer")
+    );
+    assert!(!app.needs_frame());
+    app.update(|cx| {
+        family.update(cx, |f| f.family = "Second".into());
+        fields.update(cx, |f| f.purpose = InputPurpose::Email);
+        style.update(cx, |s| s.wrap = true);
+    });
+    let field = app.field(id).unwrap();
+    assert!(field.options.read_only);
+    assert_eq!(field.options.purpose, InputPurpose::Email);
+    assert_eq!(field.line_height, 33.);
+    assert_eq!(field.align, TextAlign::Center);
+    assert_eq!(field.font.family.as_ref(), "Second");
+    assert_eq!(field.font.weight, 660);
+    assert_eq!(field.font.size, 18.);
+}
