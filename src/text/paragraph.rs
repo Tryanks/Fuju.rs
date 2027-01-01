@@ -1,6 +1,9 @@
 //! Paragraph geometry belongs to the core. Each platform measures and draws
 //! the same single-line runs, using its own shaping and fallback fonts.
 mod reflow;
+mod styles;
+use styles::SpanSweep;
+pub use styles::{TextSpan, TextStyle};
 mod wrap;
 use super::{TextMetrics, TextSystem};
 use crate::{Canvas, Color, Font, Paint, Point, Rect, Size};
@@ -48,37 +51,6 @@ impl Default for TextOptions {
             max_lines: usize::MAX,
             ellipsis: false,
         }
-    }
-}
-
-/// A partial style applied to UTF-8 byte offsets. Later spans override
-/// individual attributes, leaving other attributes in place.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TextSpan {
-    pub range: Range<usize>,
-    pub style: TextStyle,
-}
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TextStyle {
-    pub font: Option<Font>,
-    pub color: Option<Color>,
-    pub background: Option<Color>,
-    pub underline: Option<bool>,
-    pub strikethrough: Option<bool>,
-    /// Positive values move the baseline up.
-    pub rise: Option<f32>,
-}
-
-impl TextStyle {
-    fn apply(&mut self, next: &Self) {
-        if let Some(font) = &next.font {
-            self.font = Some(font.clone());
-        }
-        self.color = next.color.or(self.color);
-        self.background = next.background.or(self.background);
-        self.underline = next.underline.or(self.underline);
-        self.strikethrough = next.strikethrough.or(self.strikethrough);
-        self.rise = next.rise.or(self.rise);
     }
 }
 
@@ -261,13 +233,14 @@ impl TextLayout {
             f32::INFINITY
         };
         let mut result = Self::default();
+        let mut styles = SpanSweep::new(spans, 0..text.len());
         let mut start = 0;
         for (end, skip) in paragraph_breaks(text).chain(std::iter::once((text.len(), 0))) {
             if result.lines.len() >= options.max_lines {
                 result.truncated = true;
                 break;
             }
-            let p = Paragraph::new(system, &text[start..end], start, font, options, spans);
+            let p = Paragraph::new(system, &text[start..end], start, font, options, &mut styles);
             p.layout(&mut result, width, skip > 0);
             start = end + skip;
         }
@@ -482,7 +455,7 @@ impl<'a> Paragraph<'a> {
         start: usize,
         font: &'a Font,
         options: TextOptions,
-        spans: &[TextSpan],
+        styles: &mut SpanSweep<'_>,
     ) -> Self {
         let direction = match options.direction {
             TextDirection::Auto => None,
@@ -493,50 +466,21 @@ impl<'a> Paragraph<'a> {
             .then(|| ParagraphBidiInfo::new(text, direction));
         let base = bidi.as_ref().map_or(Level::ltr(), |b| b.paragraph_level);
         let mut parts: Vec<Part> = Vec::new();
-        if spans.is_empty() && bidi.as_ref().is_none_or(|b| b.is_pure_ltr) {
+        if !styles.overlaps(start..start + text.len())
+            && bidi.as_ref().is_none_or(|b| b.is_pure_ltr)
+        {
             parts.push(Part {
                 bytes: 0..text.len(),
                 level: base,
                 style: TextStyle::default(),
             });
         } else {
-            // Resolve an overlapping set only at a span boundary. An attribute
-            // change inside a grapheme takes effect at the following stop.
-            let mut edges = Vec::new();
-            for (index, span) in spans.iter().enumerate() {
-                if span.range.start >= start + text.len()
-                    || span.range.end <= start
-                    || span.range.is_empty()
-                {
-                    continue;
-                }
-                edges.push((span.range.start, index, true));
-                edges.push((span.range.end, index, false));
-            }
-            edges.sort_unstable();
-            let mut active = std::collections::BTreeSet::new();
-            let mut next = 0;
-            let mut style = TextStyle::default();
             for (i, g) in text.grapheme_indices(true) {
                 let level = bidi.as_ref().map_or(base, |b| b.levels[i]);
-                if next < edges.len() && edges[next].0 <= start + i {
-                    while next < edges.len() && edges[next].0 <= start + i {
-                        let (_, index, add) = edges[next];
-                        if add {
-                            active.insert(index);
-                        } else {
-                            active.remove(&index);
-                        }
-                        next += 1;
-                    }
-                    style = TextStyle::default();
-                    for &index in &active {
-                        style.apply(&spans[index].style);
-                    }
-                }
+                let style = styles.at(start + i);
                 if let Some(prev) = parts.last_mut()
                     && prev.level == level
-                    && prev.style == style
+                    && &prev.style == style
                 {
                     prev.bytes.end += g.len();
                 } else {

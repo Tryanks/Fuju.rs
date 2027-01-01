@@ -327,3 +327,27 @@ fn a_document_can_sample_many_text_boxes_without_keeping_removed_rows_alive() {
     drop(app);
     assert!(!rows.borrow()[1].attached());
 }
+
+#[test]
+fn spanning_styles_survive_line_breaks_and_stop_before_the_next_grapheme() {
+    let span = |range, color| TextSpan {
+        range,
+        style: TextStyle {
+            color: Some(color),
+            ..Default::default()
+        },
+    };
+    let layout = TextLayout::styled(
+        &TestFonts,
+        "one\n\ntwo\nx\u{0301}y\nz",
+        &Font::default(),
+        120.,
+        Default::default(),
+        &[span(5..14, Color::BLUE), span(0..10, Color::RED)],
+    );
+    assert_eq!(layout.lines[2].runs[0].style.color, Some(Color::RED));
+    assert_eq!(layout.lines[3].runs[0].text.as_ref(), "x\u{0301}");
+    assert_eq!(layout.lines[3].runs[0].style.color, Some(Color::RED));
+    assert_eq!(layout.lines[3].runs[1].style.color, Some(Color::BLUE));
+    assert_eq!(layout.lines[4].runs[0].style.color, None);
+}
