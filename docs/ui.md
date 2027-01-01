@@ -52,6 +52,12 @@ fn search(ui: &mut Ui) {
 
 A target can also request `blur`, `reveal` or `scroll_to`. For a live layout readout call `geometry()` on a mutable view. Its read handle publishes the final transform, local content box, window bounds, clip, visible rectangle, scroll position and maximum offset. `arranged` starts false and returns to false while hidden. `local(point)` converts a point from the window, including during a drag outside the view. `content_to_window(point)` also accounts for padding and scroll.
 
+Use `observe_geometry` or `observe_children` for callbacks that need
+the completed placement. Fuju publishes the geometry and list signals
+together, lets their bindings and effects run, then sends scroll events
+and placement callbacks. This keeps the scroll limit and row heights in
+sync when the first visible row changes.
+
 Use `child_geometry()` on a container when the number of children changes. Each entry gives a view ID, its unscrolled layout box relative to the parent and its final geometry. Only arranged children appear, in declaration order. An offscreen child still has a layout box. Conditional branches and keyed groups contribute their direct children. Popups have separate placement. Avoid feeding geometry back into the same measurement.
 
 ### Adjusting placement

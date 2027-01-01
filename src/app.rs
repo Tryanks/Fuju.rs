@@ -45,6 +45,7 @@ pub struct App {
     transfer: Option<(NodeId, edit::Transfer)>,
     focus_stack: Vec<(NodeId, Option<NodeId>)>,
     after_requests: Vec<ui::AfterRequests>,
+    placements: Vec<NodeId>,
     // Layout can settle long before the host is ready to present it.
     redraw_pending: bool,
     clear: Color,
@@ -86,6 +87,7 @@ impl App {
             transfer: None,
             focus_stack: vec![],
             after_requests: Vec::new(),
+            placements: Vec::new(),
             redraw_pending: false,
             clear: Color::WHITE,
             window_focused: true,
@@ -207,17 +209,25 @@ impl App {
     }
 
     fn settle(&mut self, receive: bool) {
-        let mut settling = false;
+        enum Phase {
+            Idle,
+            LaidOut,
+            Published,
+        }
+        let mut phase = Phase::Idle;
         for pass in 0..32 {
             self.publish_input();
             self.rt.settle(receive && pass == 0);
             if self.tree.borrow().changed {
                 self.layout();
-                settling = true;
+                phase = Phase::LaidOut;
                 if ui::refresh_lists(&mut self.rt, &self.tree) {
                     continue;
                 }
-            } else if !settling && self.after_requests.is_empty() && !self.has_requests() {
+            } else if matches!(phase, Phase::Idle)
+                && self.after_requests.is_empty()
+                && !self.has_requests()
+            {
                 return;
             }
             // Focus, scroll and host callbacks can queue writes without
@@ -226,12 +236,21 @@ impl App {
                 || self.release_inactive_targets()
                 || self.reveal_caret()
                 || self.deliver_requests()
-                || self.report_scroll()
             {
                 continue;
             }
-            if self.publish_geometry() {
-                settling = false;
+            // A placement can invalidate a view which reads list metrics.
+            // Publish the whole viewport and let its bindings run first.
+            if !matches!(phase, Phase::Published) && self.publish_geometry() {
+                phase = Phase::Published;
+                continue;
+            }
+            if self.report_scroll() {
+                phase = Phase::Published;
+                continue;
+            }
+            if self.notify_placements() {
+                phase = Phase::Idle;
                 continue;
             }
             if self.after_requests.is_empty() {
@@ -242,7 +261,7 @@ impl App {
             for f in std::mem::take(&mut self.after_requests) {
                 self.rt.run(self.rt.root(), f);
             }
-            settling = true;
+            phase = Phase::LaidOut;
         }
         // Last-pass virtualization may have removed nodes from the old paint order.
         // Defer further row changes, but always publish a valid layout to the host.
@@ -252,6 +271,7 @@ impl App {
         self.tree.borrow_mut().changed = true;
     }
     fn publish_geometry(&mut self) -> bool {
+        self.placements.clear();
         let mut changed = self.publish_shortcuts();
         let t = self.tree.borrow();
         for (id, n) in &t.nodes {
@@ -274,7 +294,19 @@ impl App {
             if let Some(signal) = n.child_geometry {
                 changed |= t.publish_children(&mut self.rt, id, signal);
             }
-            if let Some(watch) = &n.observations {
+            if n.observations.is_some() {
+                self.placements.push(id);
+            }
+        }
+        changed
+    }
+    fn notify_placements(&mut self) -> bool {
+        let mut changed = false;
+        let t = self.tree.borrow();
+        for id in self.placements.drain(..) {
+            if let Some(n) = t.nodes.get(id)
+                && let Some(watch) = &n.observations
+            {
                 changed |= self.rt.run(n.scope, |cx| watch.publish(&t, id, cx));
             }
         }
