@@ -144,6 +144,25 @@ pub struct TextLine {
     pub elided: bool,
 }
 impl TextLine {
+    fn position(&mut self, width: f32, align: TextAlign) {
+        let spare = if width.is_finite() {
+            (width - self.metrics.width).max(0.)
+        } else {
+            0.
+        };
+        self.left = match align {
+            TextAlign::Center => spare / 2.,
+            TextAlign::Right => spare,
+            TextAlign::End if !self.rtl => spare,
+            TextAlign::Start if self.rtl => spare,
+            _ => 0.,
+        };
+        let mut x = self.left;
+        for run in &mut self.runs {
+            run.left = x;
+            x += run.metrics.width;
+        }
+    }
     pub fn x(&self, offset: usize) -> f32 {
         self.x_with_affinity(offset, Affinity::Downstream)
     }
@@ -688,24 +707,6 @@ impl<'a> Paragraph<'a> {
             height.max(h).max(metrics.ascent + metrics.descent)
         });
         let baseline = top + (height + metrics.ascent - metrics.descent) / 2.;
-        let spare = if width.is_finite() {
-            (width - metrics.width).max(0.)
-        } else {
-            0.
-        };
-        let rtl = self.base.is_rtl();
-        let left = match self.options.align {
-            TextAlign::Center => spare / 2.,
-            TextAlign::Right => spare,
-            TextAlign::End if !rtl => spare,
-            TextAlign::Start if rtl => spare,
-            _ => 0.,
-        };
-        let mut x = left;
-        for run in &mut runs {
-            run.left = x;
-            x += run.metrics.width;
-        }
         let text = if runs.len() == 1 && !elided {
             runs[0].text.clone()
         } else {
@@ -713,18 +714,20 @@ impl<'a> Paragraph<'a> {
         };
         out.size.width = out.size.width.max(metrics.width);
         out.size.height += height;
-        out.lines.push(TextLine {
+        let mut line = TextLine {
             range: self.start + bytes.start..self.start + bytes.end,
             text,
             metrics,
             baseline,
             top,
             height,
-            left,
+            left: 0.,
             runs,
-            rtl,
+            rtl: self.base.is_rtl(),
             elided,
-        });
+        };
+        line.position(width, self.options.align);
+        out.lines.push(line);
     }
 }
 

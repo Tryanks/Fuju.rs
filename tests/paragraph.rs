@@ -467,3 +467,37 @@ fn inline_views_keep_their_identity_and_pointer_bounds_through_reflow_and_elisio
     app.update(|cx| width.set(cx, 150.));
     assert_eq!(app.bounds(item).unwrap().width, 34.5);
 }
+
+#[test]
+fn resizing_a_long_unwrapped_label_repositions_existing_runs() {
+    use std::{cell::Cell, rc::Rc};
+    struct Probe(Rc<Cell<usize>>);
+    impl TextSystem for Probe {
+        fn measure(&self, text: &str, font: &Font) -> TextMetrics {
+            self.0.set(self.0.get() + text.len());
+            TestFonts.measure(text, font)
+        }
+    }
+    let calls = Rc::new(Cell::new(0));
+    let mut width = None;
+    let mut app = App::with_text_system(Probe(calls.clone()), |ui| {
+        let constraint = ui.state(100.);
+        width = Some(constraint);
+        ui.text("אב abc ".repeat(300))
+            .text_align(TextAlign::Right)
+            .width(constraint)
+            .test_id("log");
+    });
+    app.flush();
+    let id = app.find("log").unwrap();
+    let first = app.text_geometry(id).unwrap().layout;
+    assert!(first.truncated);
+    calls.set(0);
+    app.update(|cx| width.unwrap().set(cx, first.size.width + 31.));
+    let second = app.text_geometry(id).unwrap().layout;
+    assert!(!second.truncated);
+    assert_eq!(second.lines[0].left, 31.);
+    assert_eq!(second.lines[0].runs[0].left, 31.);
+    assert_eq!(first.lines[0].runs[0].left, 0.);
+    assert_eq!(calls.get(), 0);
+}
