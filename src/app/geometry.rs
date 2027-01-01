@@ -7,29 +7,44 @@ use std::rc::Weak;
 /// never subscribes a computation or borrows the window tree. Keep one per
 /// selectable fragment when tracking a selection across many views.
 #[derive(Clone, Debug)]
-pub struct LayoutRef(Weak<RefCell<LayoutSample>>);
+pub struct LayoutRef {
+    sample: Weak<RefCell<LayoutSample>>,
+    // The editor follows the field across passes. Collected fragments
+    // belong to the presentation that registered them.
+    pass: Option<u64>,
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct LayoutSample {
+    pass: u64,
     geometry: Geometry,
     text: Option<TextGeometry>,
 }
 
 impl LayoutRef {
-    /// A hidden view remains attached. An unmounted instance never revives.
+    fn read<T>(&self, f: impl FnOnce(&LayoutSample) -> T) -> Option<T> {
+        let sample = self.sample.upgrade()?;
+        let sample = sample.borrow();
+        self.pass
+            .is_none_or(|p| p == sample.pass)
+            .then(|| f(&sample))
+    }
+
+    /// A hidden view remains attached. Removal or a new [Branch::node]
+    /// presentation retires this reference, even when the key survives.
     pub fn attached(&self) -> bool {
-        self.0.strong_count() > 0
+        self.read(|_| ()).is_some()
     }
 
     /// None when hidden, not placed yet or removed.
     pub fn geometry(&self) -> Option<Geometry> {
-        let geometry = self.0.upgrade()?.borrow().geometry;
+        let geometry = self.read(|s| s.geometry)?;
         geometry.arranged.then_some(geometry)
     }
 
     /// The placed paragraph with the same transform and clip used for drawing.
     pub fn text(&self) -> Option<TextGeometry> {
-        self.0.upgrade()?.borrow().text.clone()
+        self.read(|s| s.text.clone())?
     }
 }
 
@@ -41,11 +56,20 @@ impl View<'_> {
         let sample = tree.nodes[self.id]
             .layout_sample
             .get_or_insert_with(Default::default);
-        LayoutRef(Rc::downgrade(sample))
+        LayoutRef {
+            sample: Rc::downgrade(sample),
+            pass: Some(sample.borrow().pass),
+        }
     }
 }
 
 impl Node {
+    pub(crate) fn retire_layout_refs(&self) {
+        if let Some(s) = &self.layout_sample {
+            let mut s = s.borrow_mut();
+            s.pass = s.pass.wrapping_add(1);
+        }
+    }
     pub(crate) fn attach_editor(&mut self, editor: Option<edit::SharedEditor>) {
         if let Some(old) = &self.editor {
             if editor.as_ref().is_some_and(|next| Rc::ptr_eq(old, next)) {
@@ -56,7 +80,7 @@ impl Node {
                 if old
                     .placement
                     .as_ref()
-                    .is_some_and(|p| p.0.ptr_eq(&Rc::downgrade(sample)))
+                    .is_some_and(|p| p.sample.ptr_eq(&Rc::downgrade(sample)))
                 {
                     old.placement = None;
                 }
@@ -65,16 +89,18 @@ impl Node {
         if let Some(e) = &editor {
             let sample = self.layout_sample.get_or_insert_with(Default::default);
             sample.borrow_mut().text = None;
-            e.borrow_mut().placement = Some(LayoutRef(Rc::downgrade(sample)));
+            e.borrow_mut().placement = Some(LayoutRef {
+                sample: Rc::downgrade(sample),
+                pass: None,
+            });
         }
         self.editor = editor;
     }
     pub(super) fn sample_layout(&self) {
         if let Some(sample) = &self.layout_sample {
-            sample.replace(LayoutSample {
-                geometry: self.geometry(),
-                text: self.text_geometry(),
-            });
+            let mut sample = sample.borrow_mut();
+            sample.geometry = self.geometry();
+            sample.text = self.text_geometry();
         }
     }
 }

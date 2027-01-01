@@ -591,6 +591,33 @@ impl App {
             }
         }
     }
+    pub(super) fn focus_from_pointer(&mut self, path: &[NodeId], touch: bool) {
+        let tree = self.tree.borrow();
+        let mut focus = None;
+        for &id in path {
+            let Some(n) = tree.nodes.get(id) else { return };
+            if n.focusable {
+                focus = Some(id);
+                break;
+            }
+            // Auxiliary actions such as a selection menu operate on the
+            // current focus. Do not blur it or focus the popup's anchor.
+            if n.overlay
+                .is_some_and(|p| p.options.mode == PopupMode::NonModal)
+            {
+                return;
+            }
+        }
+        drop(tree);
+        if touch
+            && let Some(id) = focus
+            && self.focus == Some(id)
+            && self.input_purpose().is_some()
+        {
+            self.queue_window_request(WindowRequest::ShowKeyboard(id));
+        }
+        self.focus_inner(focus.or_else(|| self.focus_stack.last().map(|a| a.0)));
+    }
     pub(super) fn focus_inner(&mut self, next: Option<NodeId>) {
         if self.focus == next {
             return;
@@ -1010,10 +1037,6 @@ impl App {
                 self.finish_drag(None);
                 self.cancel_press();
                 self.prepare_drag(&path, self.pointer_position());
-                let focus = path
-                    .iter()
-                    .copied()
-                    .find(|&id| self.tree.borrow().nodes[id].focusable);
                 self.pressed = path
                     .iter()
                     .copied()
@@ -1033,7 +1056,7 @@ impl App {
                 let handled = self.route(&path, &event);
                 self.pointer.suppress_tap = self.pointer.prevented;
                 if !self.pointer.prevented && self.pointer.kind != PointerKind::Touch {
-                    self.focus_inner(focus.or_else(|| self.focus_stack.last().map(|a| a.0)));
+                    self.focus_from_pointer(&path, false);
                 }
                 handled
             }

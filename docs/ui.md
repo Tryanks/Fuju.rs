@@ -352,7 +352,9 @@ selection controller. A `LayoutRef` is weak and reads the latest placement
 without subscribing to changes. Call `geometry()` for its box and `text()`
 for a paragraph. Both return `None` before placement and when hidden.
 Discard entries for which `attached()` is false. A newly mounted row with
-the same key has a new reference.
+the same key has a new reference. In a `Branch::node` configuration,
+collect the reference on every pass. A refresh retires the previous
+reference while keeping the box, focus and editing session.
 
 For a pointer in window coordinates, `paragraph.character_at(p)` returns
 the starting UTF-8 offset of the grapheme under the pointer. It respects

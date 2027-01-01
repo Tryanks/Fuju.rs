@@ -46,6 +46,10 @@ fn refresh_replaces_bindings_but_keeps_the_input_session_and_inbox() {
                     "draft",
                     field,
                     |mut v, mounted| {
+                        if !mounted {
+                            // Sibling overlays can still anchor to the last placement.
+                            assert!(editor.borrow().geometry().is_some());
+                        }
                         if mounted {
                             let closed = disposed.clone();
                             v.on_dispose(move || closed.set(true));
@@ -466,4 +470,126 @@ fn returning_to_flex_reveals_children_previously_excluded_from_custom_layout() {
     assert!(app.bounds(child).is_none());
     app.update(|cx| hidden.set(cx, false));
     assert_eq!(app.bounds(child).unwrap().size(), Size::new(25., 17.));
+}
+
+#[test]
+fn a_collector_sees_each_presented_fragment_once_even_when_its_key_is_reused() {
+    let fragments = Rc::new(RefCell::new(Vec::new()));
+    let mut revision = None;
+    let mut app = App::new(|ui| {
+        let tick = ui.state(0);
+        revision = Some(tick);
+        let fragments = fragments.clone();
+        ui.compose(
+            move |rx| tick.get(rx),
+            move |branch, _| {
+                let mut label = panel("label", 120., 30.);
+                label.text = Some("fragment".into());
+                branch.node(
+                    "segment",
+                    label,
+                    |v, _| {
+                        fragments.borrow_mut().push(v.layout_ref());
+                    },
+                    |_| {},
+                );
+            },
+        );
+    });
+    app.flush();
+    let id = app.find("label").unwrap();
+    assert!(fragments.borrow()[0].text().is_some());
+    app.update(|cx| revision.unwrap().set(cx, 1));
+    assert_eq!(app.find("label"), Some(id));
+    let refs = fragments.borrow();
+    assert!(!refs[0].attached());
+    assert!(refs[0].text().is_none());
+    assert!(refs[1].text().is_some());
+}
+
+#[test]
+fn auxiliary_actions_can_work_on_a_focused_field_without_blurring_it() {
+    let mut state = None;
+    let mut app = App::new(|ui| {
+        let text = ui.state(String::new());
+        let count = ui.state(0);
+        state = Some(count);
+        ui.text_field(text).test_id("draft").size(140., 32.);
+        ui.compose(
+            |_| (),
+            move |branch, _| {
+                let mut menu = panel("edit", 160., 62.);
+                menu.popup = Some(PopupOptions {
+                    mode: PopupMode::NonModal,
+                    placement: Placement::At(Point::new(60., 90.)),
+                    ..Default::default()
+                });
+                branch.node(
+                    "menu",
+                    menu,
+                    |_, _| {},
+                    |branch| {
+                        let mut action = panel("action", 140., 30.);
+                        action.clickable = true;
+                        branch.node(
+                            "action",
+                            action,
+                            |v, _| {
+                                v.on_event(move |cx, event| {
+                                    if *event != Event::Activate {
+                                        return false;
+                                    }
+                                    count.update(cx, |n| *n += 1);
+                                    true
+                                });
+                            },
+                            |_| {},
+                        );
+                        branch.node(
+                            "other",
+                            panel("other", 140., 30.),
+                            |v, _| {
+                                v.focusable();
+                            },
+                            |_| {},
+                        );
+                    },
+                );
+            },
+        );
+    });
+    app.flush();
+    let field = app.find("draft").unwrap();
+    app.focus(Some(field));
+    app.event(Event::Preedit {
+        text: "abc".into(),
+        selection: None,
+    });
+    let p = app.bounds(app.find("action").unwrap()).unwrap().center();
+    for phase in [Touch::Start, Touch::End] {
+        app.touch(1, phase, p);
+    }
+    assert_eq!(app.focused(), Some(field));
+    let click = |app: &mut App, position| {
+        let button = Button::Primary;
+        let modifiers = Modifiers::default();
+        app.event(Event::PointerDown {
+            position,
+            button,
+            modifiers,
+        });
+        app.event(Event::PointerUp {
+            position,
+            button,
+            modifiers,
+        });
+    };
+    click(&mut app, p);
+    assert_eq!(app.focused(), Some(field));
+    assert_eq!(app.text_input(field).unwrap().marked, Some(0..3));
+    assert_eq!(app.peek(|rx| state.unwrap().get(rx)), 2);
+    let other = app.find("other").unwrap();
+    let p = app.bounds(other).unwrap().center();
+    click(&mut app, p);
+    assert_eq!(app.focused(), Some(other));
 }

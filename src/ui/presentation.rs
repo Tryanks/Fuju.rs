@@ -270,6 +270,7 @@ impl Presentation {
             n.inline = None;
             n.layout.placed = None;
         }
+        n.retire_layout_refs();
         n.attach_editor(self.editor);
         n.placeholder = self.placeholder;
         tree.changed = true;
