@@ -538,6 +538,11 @@ application handles that number, expansion and context menus with
 pointer and keyboard input. The framework checks the current node lifetime,
 modal scope and enabled state before dispatch.
 
+Screen readers can send page and item requests as well as absolute offsets.
+A page moves by the viewport's content size. Each viewport advertises
+directions that have room to scroll. These actions report
+`ScrollSource::Accessibility` and respect `user_scroll(false)`.
+
 `selected` reports selection on tabs, options, rows and tree items. It also
 supplies the default checked state of a check box, switch or radio button.
 For a third state supply `checked: Some(Toggle::Mixed)`. Set `expanded` to
