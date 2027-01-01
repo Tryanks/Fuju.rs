@@ -523,3 +523,43 @@ fn a_secondary_paint_does_not_complete_geometry_waiters() {
     assert_eq!(step.get(), 7);
     assert!(app.next_wake().is_none());
 }
+
+#[test]
+fn custom_layout_inherits_clips_and_input_through_conditional_children() {
+    struct Overlay;
+    impl Element for Overlay {}
+    let mut mode = None;
+    let mut app = App::new(|ui| {
+        let policy = ui.state(PointerEvents::Auto);
+        mode = Some(policy);
+        ui.element_with_children(Overlay, |ui| {
+            ui.show(true, |ui| {
+                ui.column(|_| {})
+                    .size(40., 40.)
+                    .background(Color::BLACK)
+                    .test_id("child");
+            });
+        })
+        .size(40., 40.)
+        .radius(15.)
+        .clip()
+        .pointer_events(policy);
+    });
+    let scene = app.scene();
+    let child = app.find("child").unwrap();
+    let center = Point::new(20., 20.);
+    assert_eq!(app.hit_test(center), Some(child));
+    assert_ne!(app.hit_test(Point::new(1., 1.)), Some(child));
+    assert_eq!(
+        scene
+            .items
+            .iter()
+            .find(|i| i.node == child)
+            .unwrap()
+            .clips
+            .len(),
+        1
+    );
+    app.update(|cx| mode.unwrap().set(cx, PointerEvents::None));
+    assert_ne!(app.hit_test(center), Some(child));
+}

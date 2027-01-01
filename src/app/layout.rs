@@ -279,6 +279,19 @@ impl Tree {
         self.structure = false;
         self.layout_dirty = false;
     }
+    // A structural fragment owns a scope but has no layout box. A custom
+    // layout can place its flattened children without visiting the fragment.
+    fn layout_parent(&self, id: NodeId) -> Option<&Node> {
+        let mut parent = self.nodes[id].parent;
+        while let Some(node) = parent.map(|id| &self.nodes[id]) {
+            if !node.fragment {
+                return Some(node);
+            }
+            parent = node.parent;
+        }
+        None
+    }
+
     pub(super) fn place_all(&mut self, fonts: &dyn TextSystem, size: Size) {
         for &id in &self.order {
             if let Some(n) = self.nodes.get_mut(id) {
@@ -298,13 +311,7 @@ impl Tree {
         for i in 0..self.overlays.len() {
             let id = self.overlays[i];
             let node = &self.nodes[id];
-            let mut owner = node.parent;
-            while let Some(parent) = owner
-                && self.nodes[parent].fragment
-            {
-                owner = self.nodes[parent].parent;
-            }
-            if owner.is_some_and(|p| !self.nodes[p].layout.visible) {
+            if self.layout_parent(id).is_some_and(|n| !n.layout.visible) {
                 continue;
             }
             let l = node.layout.result;
@@ -342,14 +349,10 @@ impl Tree {
         mut opacity: f32,
         mut enabled: bool,
     ) {
-        let skipped = self.nodes[id]
-            .parent
-            .is_some_and(|parent| self.nodes[parent].skip_input);
-        let node = &self.nodes[id];
-        let inherited = if node.overlay.is_none() {
-            node.parent
-                .map(|k| self.nodes[k].clips.clone())
-                .unwrap_or_default()
+        let parent = self.layout_parent(id);
+        let skipped = parent.is_some_and(|n| n.skip_input);
+        let inherited = if self.nodes[id].overlay.is_none() {
+            parent.map(|n| n.clips.clone()).unwrap_or_default()
         } else {
             Default::default()
         };
