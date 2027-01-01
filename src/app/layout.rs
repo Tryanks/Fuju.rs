@@ -24,18 +24,54 @@ impl Node {
             .editor
             .as_ref()
             .is_some_and(|e| e.options.purpose == InputPurpose::Password);
-        self.text_layout = std::rc::Rc::new(if password {
-            TextLayout::masked(fonts, &content, &self.inherited_font, width, options)
-        } else {
-            TextLayout::styled(
+        if password {
+            self.text_revision = None;
+            self.text_layout = Rc::new(TextLayout::masked(
                 fonts,
                 &content,
                 &self.inherited_font,
                 width,
                 options,
-                &self.spans,
-            )
-        });
+            ));
+        } else {
+            let text = self
+                .text
+                .as_ref()
+                .filter(|s| s.as_ref() == content.as_ref())
+                .cloned()
+                .unwrap_or_else(|| content.as_ref().into());
+            let revision = TextRevision {
+                text,
+                width,
+                options,
+            };
+            if !self.text_revision.as_ref().is_some_and(|old| {
+                revision.reflow(
+                    old,
+                    &mut self.text_layout,
+                    fonts,
+                    &self.inherited_font,
+                    &self.spans,
+                )
+            }) {
+                self.text_layout = Rc::new(TextLayout::styled(
+                    fonts,
+                    &revision.text,
+                    &self.inherited_font,
+                    width,
+                    options,
+                    &self.spans,
+                ));
+            }
+            if self.text_layout.lines.len() > 1 {
+                match self.text_revision.as_deref_mut() {
+                    Some(old) => *old = revision,
+                    None => self.text_revision = Some(Box::new(revision)),
+                }
+            } else {
+                self.text_revision = None;
+            }
+        }
         self.text_width = width;
         self.redraw = true;
     }
@@ -224,6 +260,7 @@ impl Tree {
         }
         if n.inherited_font != font {
             n.inherited_font = font.clone();
+            n.text_revision = None;
             n.text_width = f32::NAN;
             n.dirty = true;
             n.redraw = true

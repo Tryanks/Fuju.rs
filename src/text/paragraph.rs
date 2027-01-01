@@ -1,7 +1,9 @@
 //! Paragraph geometry belongs to the core. Each platform measures and draws
 //! the same single-line runs, using its own shaping and fallback fonts.
+mod reflow;
 use super::{TextMetrics, TextSystem};
 use crate::{Canvas, Color, Font, Paint, Point, Rect, Size};
+pub(crate) use reflow::Revision as TextRevision;
 use std::{ops::Range, sync::Arc};
 use unicode_bidi::{Level, ParagraphBidiInfo};
 use unicode_segmentation::UnicodeSegmentation;

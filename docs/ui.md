@@ -284,6 +284,12 @@ Set a field's input purpose, length limit, caret and selection colors using `Fie
 
 `TextOptions` controls alignment, direction, wrapping, line height, the number of lines and ellipsis. `line_clamp(2)` wraps and fits an ellipsis when text needs more than two lines. Pass a vector to `spans` to set fonts, colors, baseline offsets, underlines and strikethroughs. Ranges count UTF-8 bytes. An attribute inside a grapheme starts at the next grapheme. Later overlapping spans override the individual attributes they supply.
 
+For streaming text, bind the complete value. A multiline view keeps measured
+paragraphs on either side of an edit when the width, fonts and styles allow
+it. A change within a paragraph can affect all its wraps. For a growing log,
+put independently changing entries in a virtual list so offscreen entries
+need no text layout.
+
 `TextLayout::styled` accepts the same options and spans for a custom element. Each line has visual runs with logical byte ranges. The platform shapes each styled directional run separately. A font or style boundary can therefore change ligatures or contextual forms. Use `layout.paint` when drawing text with the same geometry you measured. A logical selection can cover several disjoint rectangles on one line.
 
 At a line wrap or a change in direction a caret has two possible positions. `hit_caret` and `caret_rect` preserve that distinction with `Affinity`. Use upstream for the end of the preceding run, downstream for the beginning of the next. For link handling, `cx.event_info()` includes the nearest text hit at the current node. `View::text_geometry` gives the application a read handle to the latest arranged text layout, its transform into the window and its clip. This includes padding, transforms and scrolling within a field. The handle reads `None` before arrangement or while the node is hidden.

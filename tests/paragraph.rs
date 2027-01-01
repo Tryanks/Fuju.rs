@@ -171,3 +171,41 @@ fn custom_measurements_see_the_mounted_font_system_and_follow_replacements() {
     assert!((app.bounds(id).unwrap().width - 30.).abs() < 0.001);
     assert_eq!(app.bounds(id).unwrap().width, measured.width);
 }
+
+#[test]
+fn changing_one_paragraph_preserves_surrounding_runs_and_old_geometry() {
+    use std::{cell::RefCell, rc::Rc};
+    struct Count(Rc<RefCell<Vec<String>>>);
+    impl TextSystem for Count {
+        fn measure(&self, text: &str, font: &Font) -> TextMetrics {
+            self.0.borrow_mut().push(text.to_owned());
+            TestFonts.measure(text, font)
+        }
+    }
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let mut value = None;
+    let before = "first\nold\r\nlast";
+    let mut app = App::with_text_system(Count(calls.clone()), |ui| {
+        let text = ui.state(before.to_owned());
+        value = Some(text);
+        ui.text(text).width(64.).wrap().test_id("text");
+    });
+    app.flush();
+    let id = app.find("text").unwrap();
+    let old = app.text_geometry(id).unwrap().layout;
+    calls.borrow_mut().clear();
+    let after = "first\nnew text with wrapping א🪷\r\nlast";
+    app.update(|cx| value.unwrap().set(cx, after.to_owned()));
+    let layout = app.text_geometry(id).unwrap().layout;
+    assert!(calls.borrow().iter().all(|s| s != "first" && s != "last"));
+    assert_eq!(old.lines[1].text.as_ref(), "old");
+    let compare = TextLayout::new(&TestFonts, after, &Font::default(), 64.);
+    assert_eq!(layout.size, compare.size);
+    assert_eq!(layout.lines.len(), compare.lines.len());
+    for (line, fresh) in layout.lines.iter().zip(compare.lines.iter()) {
+        assert_eq!((line.top, line.baseline), (fresh.top, fresh.baseline));
+        assert_eq!(line.range, fresh.range);
+        assert_eq!(line.text, fresh.text);
+        assert_eq!(line.runs[0].range, fresh.runs[0].range);
+    }
+}

@@ -252,6 +252,7 @@ pub(crate) struct Node {
     pub text_layout: Rc<TextLayout>,
     pub text_geometry: Option<State<Option<TextGeometry>>>,
     pub text_width: f32,
+    pub text_revision: Option<Box<TextRevision>>,
     pub editor: Option<Editor>,
     pub editing: Option<State<Option<TextInputState>>>,
     pub value: Option<State<String>>,
@@ -396,6 +397,7 @@ impl Tree {
             text_layout: self.empty_text.clone(),
             text_geometry: None,
             text_width: f32::NAN,
+            text_revision: None,
             editor: None,
             editing: None,
             value: None,
@@ -880,7 +882,12 @@ impl View<'_> {
     }
     /// Apply styles to ranges of the text in UTF-8 bytes.
     pub fn spans(self, spans: impl Input<Vec<TextSpan>>) -> Self {
-        self.property(Property::Spans, spans, |n, spans| n.spans = spans)
+        self.property(Property::Spans, spans, |n, spans| {
+            if n.spans != spans {
+                n.spans = spans;
+                n.text_revision = None;
+            }
+        })
     }
     pub fn text_options(self, options: impl Input<TextOptions>) -> Self {
         self.property(Property::TextOptions, options, |n, mut options| {

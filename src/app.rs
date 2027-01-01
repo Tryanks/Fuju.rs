@@ -102,6 +102,7 @@ impl App {
         for n in t.nodes.values_mut() {
             n.dirty = true;
             n.redraw = true;
+            n.text_revision = None;
             n.text_width = f32::NAN
         }
         t.layout_dirty = true;
