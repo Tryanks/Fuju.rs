@@ -61,8 +61,9 @@ or per-user authorization.
 - The browser schedules frames with `requestAnimationFrame`. A hidden tab can
   suspend that clock. The server still handles worker messages, file
   transfers and window requests, including closing the page. A stable
-  frame can retain the whole scene. On a partial
-  update, the client keeps unchanged elements in place. A refused frame
+  frame can retain the whole scene. For plain translations in a rectangular
+  viewport, the server sends new positions for retained nodes. Rows entering
+  the viewport carry their content. A refused frame
   triggers a full repaint. A page needs a live connection for interaction.
 - The page sends pointer, wheel, focus and key events. Buttons and other
   interactive elements have an accessibility mirror with focus and activation
@@ -87,8 +88,10 @@ The [bundled client](../src/remote/client/) comes from
 [Tryanks/Fuju.Web at 3c48cbc](https://github.com/Tryanks/Fuju.Web/tree/3c48cbc4f93962f01f99df7ca7e29bebb711ed0d).
 The Rust host implements the subset of protocol version 5 described here.
 It serves a single window surface per page. In-tree overlays use that same
-surface. Native fields receive the same transforms and clips as painted text. The
-page can request fullscreen on the browser host. The browser decides
+surface. Native fields receive the same transforms and clips as painted text.
+Scrolling a focused field outside its clip keeps the same input and its
+composition until blur or unmount. A virtualized row can still unmount.
+The page can request fullscreen on the browser host. The browser decides
 whether to accept. Language, insets and color, contrast and motion preferences
 update the window's signals. The bundled client reports preference changes
 through the appearance callback. The host does not provide separate popup

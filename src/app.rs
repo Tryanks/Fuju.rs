@@ -275,7 +275,20 @@ impl App {
         let fields = target.places_fields();
         for &(id, after) in &tree.paint_order {
             let n = &mut tree.nodes[id];
-            if n.viewport.is_empty() || n.effective_opacity <= 0. {
+            if n.effective_opacity <= 0. {
+                continue;
+            }
+            if n.viewport.is_empty() {
+                // A native input owns its composition. Scrolling it outside
+                // the clip must not destroy the input before the next edit.
+                if fields
+                    && !after
+                    && self.focus == Some(id)
+                    && !n.styled_text
+                    && let Some(field) = tree.field(id)
+                {
+                    target.field(id, &field);
+                }
                 continue;
             }
             if !after
