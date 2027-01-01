@@ -190,6 +190,9 @@ impl App {
         accepted
     }
     pub fn cancel_drag(&mut self) {
+        if self.rt.is_failed() {
+            return;
+        }
         self.finish_drag(None);
         self.flush();
     }
@@ -197,7 +200,9 @@ impl App {
     /// its own typed file handles instead.
     /// Returns true when a target accepts this payload during hover.
     pub fn drag_external(&mut self, data: DragData, position: Point) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         if self
             .drag
             .active
@@ -222,12 +227,18 @@ impl App {
         accepted
     }
     pub fn drop_external(&mut self, data: DragData, position: Point) -> bool {
+        if self.rt.is_failed() {
+            return false;
+        }
         self.drag_external(data, position);
         let accepted = self.finish_drag(Some(position));
         self.flush();
         accepted
     }
     pub fn drop_files(&mut self, files: Vec<PathBuf>, position: Point) -> bool {
+        if self.rt.is_failed() {
+            return false;
+        }
         if self.drop_external(DragData::new(files.clone()), position) {
             return true;
         }

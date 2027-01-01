@@ -332,6 +332,9 @@ impl App {
     /// Publish host changes together. Use resize for a size-only update.
     /// Changes are visible to bindings on the next flush.
     pub fn update_window(&mut self, update: impl FnOnce(&mut WindowInfo)) {
+        if self.rt.is_failed() {
+            return;
+        }
         let old = self.window_info();
         let mut next = old;
         update(&mut next);
@@ -385,7 +388,9 @@ impl App {
             .run(self.rt.root(), |cx| value.set(cx, language.into()));
     }
     pub fn allow_close(&mut self) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return true;
+        }
         let guards = self.tree.borrow().host.guards.clone();
         let allowed = guards.borrow().iter().rev().all(|(scope, guard)| {
             self.rt.run(*scope, |cx| guard.borrow_mut()(cx)) == CloseDecision::Allow

@@ -210,6 +210,9 @@ impl App {
     /// Whether the current, flushed UI has a system Back destination.
     /// A host can use this to register a platform callback only when needed.
     pub fn can_go_back(&self) -> bool {
+        if self.rt.is_failed() {
+            return false;
+        }
         self.top_popup().is_some()
             || self.window_info().fullscreen
             || self.has_handler::<ui::NavigateBack>()
@@ -218,7 +221,9 @@ impl App {
     /// Offer system Back to the top popup, full screen, then the focus path.
     /// False leaves navigation to the host.
     pub fn go_back(&mut self) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         let taken = self.back_inner();
         self.flush();
         taken
@@ -246,13 +251,17 @@ impl App {
 
     /// Menu and command invocations follow the same logical focus chain as keys.
     pub fn action<A: 'static>(&mut self, action: A) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         let handled = self.action_inner(self.action_target(), &action);
         self.flush();
         handled
     }
     pub fn action_at<A: 'static>(&mut self, id: NodeId, action: A) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         let handled = self.available(id) && self.in_scope(id) && self.action_inner(id, &action);
         self.flush();
         handled
@@ -266,7 +275,9 @@ impl App {
     /// Whether a handler for this type exists along the current focus path.
     /// A handler may still decline a particular value.
     pub fn has_action<A: 'static>(&mut self) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         self.has_handler::<A>()
     }
     fn has_handler<A: 'static>(&self) -> bool {
@@ -364,6 +375,9 @@ impl App {
         ids
     }
     pub fn hit_test(&self, p: Point) -> Option<NodeId> {
+        if self.rt.is_failed() {
+            return None;
+        }
         let t = self.tree.borrow();
         t.order.iter().rev().copied().find(|&id| {
             let n = &t.nodes[id];
@@ -669,7 +683,9 @@ impl App {
         }
     }
     pub fn focus(&mut self, target: Option<NodeId>) {
-        self.flush();
+        if !self.begin_input() {
+            return;
+        }
         if let Some(id) = target
             && (!self.in_scope(id)
                 || !self.available(id)
@@ -808,7 +824,9 @@ impl App {
         }
     }
     pub fn activate(&mut self, id: NodeId) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         if !self.available(id) || !self.in_scope(id) {
             return false;
         }
@@ -923,7 +941,9 @@ impl App {
         input: Option<KeyInput>,
         write: impl FnOnce(String) -> bool,
     ) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         self.key = input.map(std::rc::Rc::new);
         let paste = matches!(&event, Event::Key { key, modifiers, down: true, .. }
             if self.editing_convention().command(key, *modifiers) == Some(TextCommand::Paste));

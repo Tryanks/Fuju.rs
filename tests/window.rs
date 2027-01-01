@@ -1320,3 +1320,34 @@ fn horizontal_key_scrolls_follow_direction_and_respect_modifiers() {
     assert!(app.event(key("Home")));
     check(&app, 400.);
 }
+
+#[test]
+fn queued_host_work_cannot_reenter_an_app_after_a_panicking_callback() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let mut app = App::new(|ui| {
+        ui.text("exit")
+            .test_id("exit")
+            .on_activate(|_| panic!("callback failed"));
+        ui.on_close_requested(|_| panic!("late close request"));
+        ui.canvas(|_| panic!("late paint")).size(100., 20.);
+    });
+    let button = app.find("exit").unwrap();
+    app.focus(Some(button));
+    assert!(catch_unwind(AssertUnwindSafe(|| app.event(key("Enter")))).is_err());
+    app.flush();
+    app.tick();
+    app.advance(Duration::from_millis(500));
+    assert_eq!(app.next_wake(), None);
+    assert!(!app.event(key("Enter")));
+    assert!(!app.activate(button));
+    assert!(!app.wheel(
+        Point::ZERO,
+        Point::new(0., 40.),
+        Modifiers::default(),
+        true,
+        None
+    ));
+    assert!(app.scene().items.is_empty());
+    assert!(app.snapshot().items.is_empty());
+    assert!(app.allow_close());
+}

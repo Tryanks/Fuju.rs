@@ -156,6 +156,8 @@ fn main() {
 - For a selection that should follow a replacement, save the key. To refer
   to one exact instance, save its handle and use `try_with` or
   `try_update`. Either returns `Err(Gone)` after the instance is removed.
+  Disposing the collection's entire scope also wakes readers. A longer-lived
+  observer must use `try_with` to handle that case. A strong read will panic.
 
 A model that receives full snapshots can use `Keyed::reconcile` with an iterator of unique key/value pairs. It keeps each surviving entry, updates only changed values and removes entries missing from the snapshot. `reconcile_by` takes an equality function, such as `Arc::ptr_eq`. A changed key order resets the structural cursor. For individual updates, `insert`, `update`, `move_to` and `remove` avoid scanning a new snapshot.
 
@@ -395,6 +397,8 @@ Dropping the last address schedules the callback and its captures for
 release on the UI thread, after messages already in the queue. Disposing
 the receiver's scope closes the address immediately and discards any
 undelivered messages. A send to a closed address returns the message.
+If a callback captures a clone of its own address, that clone keeps it
+alive. Put such a receiver in a child scope to release it independently.
 
 `ui.task(future)` and `cx.task(future)` poll a local future on the UI
 thread. Use an inbox to apply results. Keep blocking work off that
@@ -465,7 +469,11 @@ when used with a weak operation.
 
 A panic escaping a runtime callback marks the runtime as failed and
 continues unwinding to the host. Outstanding addresses close and further
-flushes do no work. Drop the affected runtime. Rust destructors run but
+flushes do no work. Pending input and paint events do not restart the app.
+The host can close the window without running the application's close guards.
+Drop the affected runtime immediately. Calls such as `update` and `peek`
+that require an application result cannot run after failure.
+Rust destructors run but
 application cleanup callbacks are skipped. A custom host that catches a
 panic outside the runtime, such as during painting, must also mark the
 affected runtime failed with `App::mark_failed` or `Runtime::mark_failed`. This protection relies

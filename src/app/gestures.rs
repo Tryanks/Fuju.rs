@@ -348,7 +348,9 @@ impl App {
         notched: bool,
         phase: Option<Touch>,
     ) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         self.cancel_scroll();
         self.pointer.locate(position, PointerKind::Mouse);
         self.pointer.modifiers = modifiers;
@@ -439,7 +441,9 @@ impl App {
         position: Point,
         at: Instant,
     ) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         self.pointer.locate(position, kind);
         self.pointer.present = !matches!(phase, Touch::Cancel | Touch::End);
         self.pointer.modifiers = Modifiers::default();

@@ -73,7 +73,9 @@ impl App {
     /// Apply an operation to this particular mounted client. This also
     /// works for application elements that consume Event::Edit.
     pub fn apply_edit(&mut self, id: NodeId, edit: TextEdit) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         let accepted = self.apply_edit_inner(id, edit);
         self.flush();
         accepted

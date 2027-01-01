@@ -167,6 +167,9 @@ impl App {
     }
     /// Next timer deadline, or zero when this window needs a frame now.
     pub fn next_wake(&self) -> Option<std::time::Duration> {
+        if self.rt.is_failed() {
+            return None;
+        }
         let tree = self.tree.borrow();
         if tree.redraw_pending || tree.changed || self.has_window_requests() {
             Some(std::time::Duration::ZERO)
@@ -206,7 +209,17 @@ impl App {
         self.settle(true)
     }
 
+    // A host can still have queued input and frame work between catching
+    // an application panic and retiring the window.
+    fn begin_input(&mut self) -> bool {
+        self.flush();
+        !self.rt.is_failed()
+    }
+
     fn settle(&mut self, receive: bool) {
+        if self.rt.is_failed() {
+            return;
+        }
         enum Phase {
             Idle,
             LaidOut,
@@ -326,6 +339,9 @@ impl App {
         self.draw(target);
     }
     fn draw(&mut self, target: &mut dyn PaintTarget) {
+        if self.rt.is_failed() {
+            return;
+        }
         let mut t = self.tree.borrow_mut();
         let tree = &mut *t;
         target.begin(self.clear);
@@ -477,7 +493,9 @@ impl App {
         self.tree.borrow().field(id)
     }
     pub fn edit(&mut self, id: NodeId, text: String, selection: Range<usize>) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         if !self.in_scope(id)
             || !text.is_char_boundary(selection.start)
             || !text.is_char_boundary(selection.end)
