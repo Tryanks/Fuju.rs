@@ -145,6 +145,21 @@ impl Editor {
         }
     }
     fn go_hit(&mut self, hit: TextHit, extend: bool) {
+        if let Some(c) = &self.composition {
+            // Hit offsets address the displayed buffer, including marked text.
+            let anchor = if extend {
+                c.selection.anchor
+            } else {
+                hit.offset
+            };
+            if self.apply(&TextEdit::Select(TextSelection::new(anchor, hit.offset))) {
+                self.goal = None;
+                self.affinity = hit.affinity;
+                return;
+            }
+            // A filter rejected the commit when crossing the mark's edge.
+            self.cancel_mark();
+        }
         self.go(hit.offset, extend);
         self.affinity = hit.affinity;
     }
@@ -243,7 +258,7 @@ impl Editor {
                 modifiers,
             } => {
                 let hit = layout.hit_caret(*position + self.offset);
-                if !self.apply(&TextEdit::Unmark) {
+                if clicks >= 2 && !self.apply(&TextEdit::Unmark) {
                     self.cancel_mark();
                 }
                 if clicks >= 3 {
@@ -253,7 +268,7 @@ impl Editor {
                 } else {
                     self.go_hit(hit, modifiers.shift);
                 }
-                self.drag = Some((clicks, self.selection()));
+                self.drag = Some((clicks, self.presented_selection().range()));
             }
             Event::PointerMove(p) => {
                 let Some((clicks, base)) = self.drag.clone() else {
