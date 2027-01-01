@@ -283,3 +283,104 @@ fn a_committed_input_and_its_selection_reach_observers_together() {
     app.event_with_clipboard(Event::Cut, |_| true);
     assert!(app.edit(id, "changed".to_owned(), 3..5));
 }
+
+#[test]
+fn an_embedded_view_follows_preedit_and_the_fields_own_scroll() {
+    #[derive(Default)]
+    struct Host {
+        fields: Vec<NodeId>,
+    }
+    impl PaintTarget for Host {
+        fn places_fields(&self) -> bool {
+            true
+        }
+        fn begin(&mut self, _: Color) {
+            self.fields.clear()
+        }
+        fn field(&mut self, id: NodeId, _: &Field) {
+            self.fields.push(id)
+        }
+        fn draw(&mut self, _: &Draw) {}
+        fn end(&mut self) {}
+    }
+    let mut app = App::new(|ui| {
+        let value = ui.state("aa\u{fffc}".to_owned());
+        let mut field = ui
+            .text_field(value)
+            .size(59., 27.)
+            .font_size(10.)
+            .padding(2.25)
+            .test_id("edit");
+        let input = field.editing();
+        field.inline_children(|ui| {
+            ui.row(|_| {}).size(16.25, 12.).test_id("chip").inline_at(
+                input.select(|s| {
+                    s.as_ref()
+                        .and_then(|s| s.text.find(OBJECT_REPLACEMENT))
+                        .unwrap_or(usize::MAX)
+                }),
+                InlineAlign::Center,
+            );
+        });
+        let plain = ui.state(String::new());
+        ui.text_field(plain).size(120., 27.).test_id("plain");
+    });
+    app.flush();
+    let field = app.find("edit").unwrap();
+    let chip = app.find("chip").unwrap();
+    app.focus(Some(field));
+    let before = app.bounds(chip).unwrap();
+    let mut host = Host::default();
+    app.paint(&mut host);
+    assert_eq!(host.fields, [app.find("plain").unwrap()]);
+    let mark = "拼音yinyue";
+    assert!(app.apply_edit(
+        field,
+        TextEdit::Mark {
+            range: Some(2..2),
+            text: mark.into(),
+            selection: None
+        }
+    ));
+    assert!(app.geometry(field).unwrap().scroll.x > 0.);
+    assert_eq!(
+        app.bounds(chip),
+        app.text_geometry(field)
+            .unwrap()
+            .object_rect(2 + mark.len())
+    );
+    assert!(app.apply_edit(field, TextEdit::Cancel));
+    assert_eq!(app.bounds(chip), Some(before));
+    assert_eq!(app.focused(), Some(field));
+}
+
+#[test]
+fn deleting_a_mark_after_an_inline_object_leaves_the_object_in_place() {
+    for embedded in [false, true] {
+        let mut app = App::new(|ui| {
+            let value = ui.state(String::from("\u{fffc}\u{301}z"));
+            let field = ui.text_field(value).test_id("input");
+            if embedded {
+                field.spans(vec![TextSpan::object(
+                    0,
+                    InlineObject::new(Size::new(10., 15.)),
+                )]);
+            }
+        });
+        let field = app.find("input").unwrap();
+        app.focus(Some(field));
+        app.apply_edit(field, TextEdit::Select(TextSelection::caret(5)));
+        app.event(Event::TextCommand(TextCommand::Delete(Movement::Backward)));
+        assert_eq!(
+            app.field(field).unwrap().text,
+            if embedded { "\u{fffc}z" } else { "z" }
+        );
+        app.event(Event::TextCommand(TextCommand::Undo));
+        app.apply_edit(field, TextEdit::Select(TextSelection::caret(0)));
+        app.event(Event::TextCommand(TextCommand::Delete(Movement::Forward)));
+        assert_eq!(
+            app.field(field).unwrap().text,
+            if embedded { "\u{301}z" } else { "z" }
+        );
+    }
+}

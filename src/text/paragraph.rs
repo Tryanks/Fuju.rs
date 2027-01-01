@@ -477,40 +477,28 @@ impl<'a> Paragraph<'a> {
                 style: TextStyle::default(),
             });
         } else {
-            for (i, g) in text.grapheme_indices(true) {
-                let level = bidi.as_ref().map_or(base, |b| b.levels[i]);
-                let mut from = i;
-                let end = i + g.len();
-                let style = styles.at(start + from);
-                if style.object.is_some() && g.starts_with(OBJECT_REPLACEMENT) {
-                    // Adjacent objects stay separate. A combining mark after
-                    // one must remain addressable outside the object.
-                    from += OBJECT_REPLACEMENT.len_utf8();
-                    parts.push(Part {
-                        bytes: i..from,
-                        level,
-                        style: style.clone(),
-                    });
-                    if from == end {
-                        continue;
+            let mut from = 0;
+            while from < text.len() {
+                let end = styles.segment_end(start + from, start + text.len()) - start;
+                for (i, g) in text[from..end].grapheme_indices(true) {
+                    let i = from + i;
+                    let style = styles.at(start + i);
+                    let level = bidi.as_ref().map_or(base, |b| b.levels[i]);
+                    if style.object.is_none()
+                        && let Some(prev) = parts.last_mut()
+                        && prev.level == level
+                        && &prev.style == style
+                    {
+                        prev.bytes.end += g.len();
+                    } else {
+                        parts.push(Part {
+                            bytes: i..i + g.len(),
+                            level,
+                            style: style.clone(),
+                        });
                     }
                 }
-                let style = styles.at(start + from);
-                if let Some(prev) = parts.last_mut()
-                    && prev.level == level
-                    && prev.style.object.is_none()
-                    && &prev.style == style
-                {
-                    prev.bytes.end = end;
-                } else {
-                    let mut style = style.clone();
-                    style.object = None;
-                    parts.push(Part {
-                        bytes: from..end,
-                        level,
-                        style,
-                    });
-                }
+                from = end;
             }
         }
         Self {

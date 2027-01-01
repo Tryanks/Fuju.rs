@@ -325,6 +325,37 @@ to the letters, top or bottom using `InlineAlign`. Draw at
 `layout.object_rect(offset)`. A hidden or elided box has no rectangle.
 `TextGeometry::object_rect` returns the corresponding window coordinates.
 
+An application can mount children at these positions with
+`inline_children`. Fuju measures each child, inserts the corresponding
+span and places the view in the paragraph. For example, this application
+uses the first replacement character for an attachment.
+
+```rust
+use fuju::prelude::*;
+
+fn draft(ui: &mut Ui) {
+    let body = ui.state(String::from("Read \u{fffc} before Friday."));
+    let mut editor = ui.text_field(body).multiline().width(240.);
+    let input = editor.editing();
+    editor.inline_children(|ui| {
+        let offset = input.select(|state| {
+            state.as_ref().and_then(|s| s.text.find('\u{fffc}')).unwrap_or(usize::MAX)
+        });
+        ui.text("Notes.pdf")
+            .padding_xy(5., 2.)
+            .background(Color::hex(0xe2edf7))
+            .radius(4.)
+            .inline_at(offset, InlineAlign::Center);
+    });
+}
+```
+
+Use displayed offsets during composition. A missing or elided marker
+leaves the child unplaced and outside the hit path. To release a deleted
+attachment and its resources, remove the child with a structural builder.
+The application owns attachment identities and the representation used
+for copying and saving them. The editor itself stores a single U+FFFC.
+
 For streaming text, bind the complete value. A multiline view keeps measured
 paragraphs on either side of an edit when the width, fonts and styles allow
 it. A change within a paragraph can affect all its wraps. For a growing log,

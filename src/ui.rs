@@ -174,6 +174,7 @@ impl<F: Fn(&mut Canvas<'_>) + 'static> Element for Painted<F> {
 pub(crate) type TreeRef = Rc<RefCell<Tree>>;
 pub(crate) type Handler = Box<dyn FnMut(&mut Cx, &Event) -> bool>;
 type Adjustment = Box<dyn Fn(&mut Arrangement)>;
+mod inline;
 mod properties;
 use properties::{Properties, Property};
 
@@ -249,6 +250,7 @@ pub(crate) struct Node {
     pub inherited_color: Color,
     pub text_options: TextOptions,
     pub spans: Vec<TextSpan>,
+    pub inline: Option<Box<inline::InlineData>>,
     pub text_layout: Rc<TextLayout>,
     pub text_geometry: Option<State<Option<TextGeometry>>>,
     pub text_width: f32,
@@ -268,6 +270,7 @@ pub(crate) struct Node {
     pub effective_opacity: f32,
     pub effective_enabled: bool,
     pub painted_as_field: bool,
+    pub styled_text: bool,
     pub interaction: Option<State<Interaction>>,
     pub layout_sample: Option<Rc<RefCell<LayoutSample>>>,
     pub geometry: Option<State<Geometry>>,
@@ -395,6 +398,7 @@ impl Tree {
             inherited_color: Color::BLACK,
             text_options: TextOptions::default(),
             spans: Vec::new(),
+            inline: None,
             text_layout: self.empty_text.clone(),
             text_geometry: None,
             text_width: f32::NAN,
@@ -414,6 +418,7 @@ impl Tree {
             effective_opacity: 1.,
             effective_enabled: true,
             painted_as_field: false,
+            styled_text: false,
             interaction: None,
             layout_sample: None,
             geometry: None,
@@ -884,12 +889,13 @@ impl View<'_> {
     }
     /// Apply styles to ranges of the text in UTF-8 bytes.
     pub fn spans(self, spans: impl Input<Vec<TextSpan>>) -> Self {
-        self.property(Property::Spans, spans, |n, spans| {
-            if n.spans != spans {
-                n.spans = spans;
-                n.text_revision = None;
-            }
-        })
+        self.modify(|n| n.styled_text = true)
+            .property(Property::Spans, spans, |n, spans| {
+                if n.spans != spans {
+                    n.spans = spans;
+                    n.text_revision = None;
+                }
+            })
     }
     pub fn text_options(self, options: impl Input<TextOptions>) -> Self {
         self.property(Property::TextOptions, options, |n, mut options| {

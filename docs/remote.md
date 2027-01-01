@@ -71,6 +71,10 @@ or per-user authorization.
   tracks edits during a server rewrite, such as clearing a field on Enter,
   and replays edits the application has not yet seen. Server offsets are
   UTF-8 bytes. Wire offsets are UTF-16 code units.
+- Calling `spans` or `inline_children` on an editor keeps its text,
+  selection and embedded views in the painted scene. A hidden browser input
+  at the caret receives composition and text. Selection and editing go
+  through the server even when the current set of spans is empty.
 - An editor element that reports a caret can use hidden browser input for
   text and composition. Text clipboard access outside native fields depends
   on browser permissions and the initiating gesture.

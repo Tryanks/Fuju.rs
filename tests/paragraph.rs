@@ -401,3 +401,69 @@ fn inline_objects_wrap_like_characters_and_keep_separate_boxes() {
     assert!(clipped.object_rect(2).is_none());
     assert_eq!(&*clipped.lines[0].runs.last().unwrap().text, "…");
 }
+
+#[test]
+fn inline_views_keep_their_identity_and_pointer_bounds_through_reflow_and_elision() {
+    let mut controls = None;
+    let mut app = App::new(|ui| {
+        let width = ui.state(110.);
+        let icon_width = ui.state(21.25);
+        let at = ui.state(3_usize);
+        let pressed = ui.state(false);
+        ui.text("AA \u{fffc} BB \u{fffc} end")
+            .inline_children(|ui| {
+                ui.row(|_| {})
+                    .width(icon_width)
+                    .height(16.)
+                    .inline_at(at, InlineAlign::Center)
+                    .on_activate(move |cx| {
+                        pressed.set(cx, true);
+                    })
+                    .test_id("item");
+            })
+            .font_size(10.)
+            .padding(2.25)
+            .line_clamp(2)
+            .width(width)
+            .test_id("line");
+        controls = Some((width, icon_width, at, pressed));
+    });
+    app.flush();
+    let (width, icon_width, at, pressed) = controls.unwrap();
+    let item = app.find("item").unwrap();
+    let line = app.find("line").unwrap();
+    let old = app.bounds(item).unwrap();
+    assert_eq!(old.width, 21.25);
+    assert_eq!(app.text_geometry(line).unwrap().object_rect(3), Some(old));
+    app.update(|cx| {
+        at.set(cx, 10);
+        width.set(cx, 67.);
+        icon_width.set(cx, 34.5);
+    });
+    assert_eq!(app.find("item"), Some(item));
+    let bounds = app.bounds(item).unwrap();
+    assert_eq!(bounds.width, 34.5);
+    assert!(bounds.y > old.y);
+    assert_eq!(
+        app.text_geometry(line).unwrap().object_rect(10),
+        Some(bounds)
+    );
+    let position = bounds.center();
+    assert_eq!(app.hit_test(position), Some(item));
+    app.event(Event::PointerDown {
+        position,
+        button: Button::Primary,
+        modifiers: Modifiers::default(),
+    });
+    app.event(Event::PointerUp {
+        position,
+        button: Button::Primary,
+        modifiers: Modifiers::default(),
+    });
+    assert!(app.peek(|rx| pressed.get(rx)));
+    app.update(|cx| width.set(cx, 25.));
+    assert!(!app.geometry(item).unwrap().arranged);
+    assert_ne!(app.hit_test(position), Some(item));
+    app.update(|cx| width.set(cx, 150.));
+    assert_eq!(app.bounds(item).unwrap().width, 34.5);
+}

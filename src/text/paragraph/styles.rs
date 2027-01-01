@@ -42,6 +42,7 @@ pub(super) struct SpanSweep<'a> {
     text: &'a str,
     edges: Vec<(usize, usize, bool)>,
     active: BTreeSet<usize>,
+    object_edges: Vec<usize>,
     next: usize,
     style: TextStyle,
 }
@@ -49,6 +50,7 @@ pub(super) struct SpanSweep<'a> {
 impl<'a> SpanSweep<'a> {
     pub(super) fn new(spans: &'a [TextSpan], text: &'a str, range: Range<usize>) -> Self {
         let mut edges = Vec::new();
+        let mut object_edges = Vec::new();
         for (index, span) in spans.iter().enumerate() {
             if !span.range.is_empty()
                 && span.range.start < range.end
@@ -56,17 +58,35 @@ impl<'a> SpanSweep<'a> {
             {
                 edges.push((span.range.start, index, true));
                 edges.push((span.range.end, index, false));
+                if span.style.object.is_some() && text.get(span.range.clone()) == Some("\u{fffc}") {
+                    object_edges.extend([span.range.start, span.range.end]);
+                }
             }
         }
         edges.sort_unstable();
+        object_edges.sort_unstable_by(|a, b| b.cmp(a));
         Self {
             spans,
             text,
             edges,
             active: BTreeSet::new(),
+            object_edges,
             next: 0,
             style: TextStyle::default(),
         }
+    }
+
+    // Run Unicode segmentation independently on either side of an object.
+    // A prepended character before it and combining marks after it must not
+    // become part of the object. Unstyled U+FFFC keeps its usual behavior.
+    pub(super) fn segment_end(&mut self, start: usize, end: usize) -> usize {
+        while let Some(&at) = self.object_edges.last() {
+            if at > start {
+                return at.min(end);
+            }
+            self.object_edges.pop();
+        }
+        end
     }
 
     pub(super) fn overlaps(&mut self, range: Range<usize>) -> bool {

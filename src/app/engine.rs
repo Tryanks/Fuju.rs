@@ -70,6 +70,22 @@ pub struct LayoutChildren<'a> {
 }
 
 impl LayoutChildren<'_> {
+    fn place_inline(&mut self) {
+        let count = self.engine.nodes[self.parent]
+            .inline
+            .as_ref()
+            .unwrap()
+            .boxes
+            .len();
+        for i in (0..count).rev() {
+            let parent = &self.engine.nodes[self.parent];
+            let (child, span) = &parent.inline.as_ref().unwrap().boxes[i];
+            if let Some(rect) = parent.text_layout.object_rect(span.range.start) {
+                self.place(*child, rect);
+            }
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.engine.nodes[self.parent].layout.children.len()
     }
@@ -224,6 +240,68 @@ fn scrollbars(style: &Style) -> Pair<f32> {
         .into()
 }
 impl Engine<'_> {
+    fn children(
+        &mut self,
+        parent: NodeId,
+        inset: Point,
+        size: Size,
+        final_pass: bool,
+    ) -> LayoutChildren<'_> {
+        if final_pass {
+            let mut placed = self.nodes[parent].layout.placed.take().unwrap();
+            for (child, _) in placed.drain(..) {
+                if let Some(n) = self.nodes.get_mut(child) {
+                    n.layout.placed_by_parent = false;
+                }
+            }
+            self.nodes[parent].layout.placed = Some(placed);
+        }
+        LayoutChildren {
+            engine: Engine {
+                nodes: self.nodes,
+                fonts: self.fonts,
+            },
+            parent,
+            final_pass,
+            inset,
+            size,
+            extent: Size::default(),
+            baseline: None,
+        }
+    }
+
+    fn measure_inline(&mut self, id: NodeId) {
+        let mut children = self.children(id, Point::ZERO, Limits::UNBOUNDED.max, false);
+        let mut seen = std::collections::HashSet::new();
+        let mut boxes = Vec::new();
+        for i in (0..children.len()).rev() {
+            let child = &children.engine.nodes[children.id(i)];
+            let Some((offset, align)) = child.inline.as_ref().and_then(|c| c.anchor) else {
+                continue;
+            };
+            if !seen.insert(offset) {
+                continue;
+            }
+            let (size, baseline) = children.measure_with_baseline(i, Limits::UNBOUNDED);
+            let span = TextSpan::object(
+                offset,
+                InlineObject {
+                    size,
+                    align,
+                    baseline,
+                },
+            );
+            boxes.push((i, span));
+        }
+        let parent = &mut self.nodes[id];
+        let inline = parent.inline.as_mut().expect("expected inline children");
+        if inline.boxes != boxes {
+            inline.boxes = boxes;
+            parent.text_width = f32::NAN;
+            parent.text_revision = None;
+        }
+    }
+
     fn leaf(&mut self, key: Id, input: LayoutInput, container: bool) -> LayoutOutput {
         let id = node(key);
         let style = self.nodes[id].layout.style.clone();
@@ -239,6 +317,9 @@ impl Engine<'_> {
         } else {
             None
         };
+        if container && custom.is_none() {
+            self.measure_inline(id);
+        }
         let mut output = taffy::compute_leaf_layout(
             input,
             &style,
@@ -251,18 +332,7 @@ impl Engine<'_> {
                     max: logical(max),
                 };
                 if let Some(el) = &mut custom {
-                    let mut children = LayoutChildren {
-                        engine: Engine {
-                            nodes: self.nodes,
-                            fonts: self.fonts,
-                        },
-                        parent: id,
-                        final_pass: false,
-                        inset,
-                        size: limits.max,
-                        extent: Size::default(),
-                        baseline: None,
-                    };
+                    let mut children = self.children(id, inset, limits.max, false);
                     let size = el.layout(limits, &mut children);
                     baseline = children.baseline;
                     pair(size)
@@ -274,28 +344,17 @@ impl Engine<'_> {
                 }
             },
         );
-        if let Some(mut el) = custom {
-            if input.run_mode == RunMode::PerformLayout {
-                let size = logical((output.size - reserved).map(|s| s.max(0.)));
-                let mut placed = self.nodes[id].layout.placed.take().unwrap();
-                for (child, _) in placed.drain(..) {
-                    if let Some(n) = self.nodes.get_mut(child) {
-                        n.layout.placed_by_parent = false;
-                    }
-                }
-                self.nodes[id].layout.placed = Some(placed);
-                let mut children = LayoutChildren {
-                    engine: Engine {
-                        nodes: self.nodes,
-                        fonts: self.fonts,
-                    },
-                    parent: id,
-                    final_pass: true,
-                    inset,
-                    size,
-                    extent: Size::default(),
-                    baseline: None,
-                };
+        // An explicitly sized leaf can skip measurement. Baseline alignment
+        // still needs its actual text metrics at the resolved width.
+        if self.nodes[id].text.is_some() {
+            let n = &mut self.nodes[id];
+            n.typeset(self.fonts, (output.size.width - reserved.width).max(0.));
+            baseline = n.text_layout.lines.first().map(|l| l.baseline);
+        }
+        if container && input.run_mode == RunMode::PerformLayout {
+            let size = logical((output.size - reserved).map(|s| s.max(0.)));
+            let mut children = self.children(id, inset, size, true);
+            if let Some(el) = &mut custom {
                 el.layout(Limits::tight(size), &mut children);
                 baseline = children.baseline;
                 output.scrollable_overflow_rect.right =
@@ -303,15 +362,12 @@ impl Engine<'_> {
                 output.scrollable_overflow_rect.bottom =
                     padding.top + children.extent.height + padding.bottom;
                 self.nodes[id].redraw = true;
+            } else {
+                children.place_inline();
             }
-            self.nodes[id].custom = Some(el);
         }
-        // An explicitly sized leaf can skip measurement. Baseline alignment
-        // still needs its actual text metrics at the resolved width.
-        if self.nodes[id].text.is_some() {
-            let n = &mut self.nodes[id];
-            n.typeset(self.fonts, (output.size.width - reserved.width).max(0.));
-            baseline = n.text_layout.lines.first().map(|l| l.baseline);
+        if custom.is_some() {
+            self.nodes[id].custom = custom;
         }
         output.baselines.first = baseline.map(|v| v + inset.y);
         output

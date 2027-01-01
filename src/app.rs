@@ -276,7 +276,9 @@ impl App {
                 false
             });
             let n = &mut tree.nodes[id];
-            let native = fields && n.editor.is_some() && active;
+            // A native plain input would obscure styled runs and inline
+            // children. Keep the editing path stable even for empty spans.
+            let native = fields && n.editor.is_some() && !n.styled_text && active;
             if !native && !after {
                 n.prepare_text_paint();
             }

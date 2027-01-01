@@ -40,12 +40,24 @@ impl Node {
                 .filter(|s| s.as_ref() == content.as_ref())
                 .cloned()
                 .unwrap_or_else(|| content.as_ref().into());
+            let extended;
+            let spans = if let Some(inline) = self.inline.as_ref().filter(|i| !i.boxes.is_empty()) {
+                extended = self
+                    .spans
+                    .iter()
+                    .chain(inline.boxes.iter().map(|(_, span)| span))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                &extended
+            } else {
+                &self.spans
+            };
             TextRevision::new(text, width, options).typeset(
                 &mut self.text_revision,
                 &mut self.text_layout,
                 fonts,
                 &self.inherited_font,
-                &self.spans,
+                spans,
             );
         }
         self.text_width = width;
@@ -496,6 +508,7 @@ impl Tree {
                     n.scroll_source = ScrollSource::Focus;
                 }
                 n.scroll = e.offset;
+                world = world * Affine::translate(-e.offset.x, -e.offset.y);
                 n.redraw |= old != e.offset;
             }
             opacity *= n.opacity;
