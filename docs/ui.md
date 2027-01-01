@@ -123,6 +123,10 @@ the focus path. `capture_action` sees it from the window inward and
 Use `App::has_action` to query whether the path has a handler.
 `WindowHandle::action` sends to the current focus after queued changes.
 
+For heterogeneous command registries, use `view.bind_command` with
+`Rc<dyn Any>` and `window.dispatch` with `Box<dyn Any>`. Both dispatch the
+underlying concrete value, so a single typed handler serves both sources.
+
 A menu can use `ui.shortcuts()` to observe the focus path. Its first
 snapshot arrives after layout. `map.for_action(&action)` returns the
 nearest effective declaration with that action value. For an action that

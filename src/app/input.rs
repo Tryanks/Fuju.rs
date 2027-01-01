@@ -28,10 +28,11 @@ impl Node {
 }
 impl App {
     pub fn set_editing_convention(&mut self, convention: EditingConvention) {
+        self.update_window(|w| w.convention = convention);
+    }
+
+    pub(super) fn apply_convention(&mut self, convention: EditingConvention) {
         let mut t = self.tree.borrow_mut();
-        if t.editing_convention == convention {
-            return;
-        }
         t.editing_convention = convention;
         t.changed = true;
         t.shortcuts_changed();

@@ -24,6 +24,8 @@ pub struct WindowInfo {
     pub safe_area: Edges,
     pub keyboard: Edges,
     pub preferences: Preferences,
+    /// Keyboard and text editing conventions of the client displaying this window.
+    pub convention: EditingConvention,
     pub focused: bool,
     pub fullscreen: bool,
     pub maximized: bool,
@@ -38,6 +40,7 @@ impl Default for WindowInfo {
             safe_area: Edges::ZERO,
             keyboard: Edges::ZERO,
             preferences: Preferences::default(),
+            convention: EditingConvention::default(),
             focused: true,
             fullscreen: false,
             maximized: false,
@@ -187,8 +190,12 @@ impl WindowHandle {
     }
     /// Dispatch an action at the current focus after earlier queued changes.
     pub fn action(self, cx: &mut Cx, action: impl std::any::Any) {
+        self.dispatch(cx, Box::new(action));
+    }
+    /// Dispatch a command that has already been boxed by a menu or command palette.
+    pub fn dispatch(self, cx: &mut Cx, action: Box<dyn std::any::Any>) {
         self.requests
-            .update(cx, |q| q.push(ui::Request::FocusAction(Box::new(action))));
+            .update(cx, |q| q.push(ui::Request::FocusAction(action)));
     }
     pub fn request(self, cx: &mut Cx, request: WindowRequest) {
         self.requests
@@ -350,6 +357,9 @@ impl App {
             let mut tree = self.tree.borrow_mut();
             tree.layout_dirty |= next.size != old.size;
             tree.changed = true;
+        }
+        if next.convention != old.convention {
+            self.apply_convention(next.convention);
         }
         self.publish_info(next);
         if next.focused != old.focused {
