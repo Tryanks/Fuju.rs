@@ -50,6 +50,30 @@ These functions may run several times in a frame. They use current inputs withou
 
 Register `on_capture` for interception and `on_event` for bubbling. Wheel events only bubble. `cx.event_info()` supplies window coordinates, target and current node IDs, pointer kind, modifiers and click count. Use `cx.capture_pointer()` on a primary press to take the capture, or `cx.prevent_default()` to suppress default handling while allowing other listeners to run. Decorate a subtree with `pointer_events(PointerEvents::None)` to let pointer hits through it. Set a cursor with `View::cursor` or implement `Element::cursor` for a region within an element. A handler returns true to consume its event. Pointer positions arrive in element coordinates. Primary presses capture movement through release or cancellation. An `on_activate` surface is keyboard focusable. Tab and Shift+Tab traverse the current scope. Use `role`, `name`, `selected` and `enabled` to describe the control independently of its drawing. Use `View::interaction()` to read hover, press and focus state for a custom presentation.
 
+To observe the whole window, use `ui.window().input()`. It reports the most recent device, modifiers and IDs of the focused, hovered and pressed views. Focus identifies the logical target even while the window is inactive. Check `window.info()` for window focus. During event handling use `cx.event_info()` for that event's coordinates. The signals describe the result after dispatch.
+
+The pointer position and the active drag are separate signals. A preview can stay mounted while crossing drop targets or when scrolling removes its source.
+
+```rust
+use fuju::prelude::*;
+
+fn preview(ui: &mut Ui) {
+    let drag = ui.window().drag();
+    let pointer = ui.window().pointer();
+    ui.show(drag.select(Option::is_some), move |ui| {
+        let label = drag.select(|data| {
+            data.as_ref()
+                .and_then(|d| d.get::<String>())
+                .cloned().unwrap_or_default()
+        });
+        ui.text(label)
+            .pointer_events(PointerEvents::None)
+            .visible(pointer.select(Option::is_some))
+            .position(pointer.select(|p| p.unwrap_or_default() + Point::new(10., 14.)));
+    });
+}
+```
+
 Positive `tab_index` values precede ordinary tab stops, in ascending order. Negative values keep a surface programmatically focusable and skip it on Tab. `interaction()` also reports focus within the subtree and whether to show a keyboard focus ring.
 
 Use `on_shortcut` for key combinations. Register handlers on `ui.root()` during window construction for events that also apply without a focused child. `Target::action` queues a typed action starting at a particular node without changing keyboard focus. For a menu command, register `on_action::<MyAction>` and send a value through `App::action`. It visits handlers on the focused path until one consumes it. Pointer, keyboard and menu handlers can call the same model methods.

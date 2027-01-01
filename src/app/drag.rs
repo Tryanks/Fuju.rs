@@ -206,6 +206,7 @@ impl App {
         {
             self.finish_drag(None);
         }
+        self.pointer.locate(position, PointerKind::Mouse);
         if let Some(active) = &mut self.drag.active {
             active.data = data;
         } else {

@@ -36,6 +36,8 @@ struct Pair {
 #[derive(Default)]
 pub(super) struct Pointers {
     pub kind: PointerKind,
+    pub device: Option<InputDevice>,
+    pub present: bool,
     pub keyboard: bool,
     pub target: Option<NodeId>,
     pub prevent: bool,
@@ -58,6 +60,13 @@ pub(super) struct Pointers {
     serial: u64,
 }
 impl Pointers {
+    pub(super) fn locate(&mut self, position: Point, kind: PointerKind) {
+        self.position = position;
+        self.kind = kind;
+        self.device = Some(InputDevice::Pointer(kind));
+        self.present = true;
+    }
+
     pub fn info(
         &self,
         pressed: Option<NodeId>,
@@ -140,10 +149,9 @@ impl App {
                 self.stop_fling();
                 let target = self.hit_test(position);
                 let p = &mut self.pointer;
-                p.position = position;
+                p.locate(position, kind);
                 p.modifiers = modifiers;
                 p.keyboard = false;
-                p.kind = kind;
                 let at = Instant::now();
                 let count = if count > 0 {
                     count
@@ -169,25 +177,30 @@ impl App {
                 });
             }
             Event::PointerMove(position) | Event::PointerUp { position, .. } => {
-                self.pointer.position = position;
-                self.pointer.kind = kind;
+                self.pointer.locate(position, kind);
                 if let Event::PointerUp { modifiers, .. } = *event {
-                    self.pointer.modifiers = modifiers
+                    self.pointer.modifiers = modifiers;
+                    self.pointer.present = kind != PointerKind::Touch;
                 }
             }
             Event::Scroll { position, .. } => {
-                self.pointer.position = position;
-                if kind == PointerKind::Mouse {
-                    self.pointer.kind = kind
-                }
+                self.pointer.locate(position, kind);
                 self.pointer.source = ScrollSource::Trackpad;
+            }
+            Event::PointerLeave | Event::PointerCancel => self.pointer.present = false,
+            Event::WindowFocus(false) => {
+                self.pointer.present = false;
+                self.pointer.modifiers = Modifiers::default();
             }
             Event::ModifiersChanged(m) => self.pointer.modifiers = m,
             Event::Key {
                 modifiers, down, ..
             } => {
                 self.pointer.modifiers = modifiers;
-                self.pointer.keyboard |= down;
+                if down {
+                    self.pointer.device = Some(InputDevice::Keyboard);
+                    self.pointer.keyboard = true;
+                }
             }
             _ => (),
         }
@@ -238,8 +251,7 @@ impl App {
     ) -> bool {
         self.flush();
         self.stop_fling();
-        self.pointer.position = position;
-        self.pointer.kind = PointerKind::Mouse;
+        self.pointer.locate(position, PointerKind::Mouse);
         self.pointer.modifiers = modifiers;
         self.pointer.source = if notched {
             ScrollSource::Wheel
@@ -329,8 +341,8 @@ impl App {
         at: Instant,
     ) -> bool {
         self.flush();
-        self.pointer.position = position;
-        self.pointer.kind = kind;
+        self.pointer.locate(position, kind);
+        self.pointer.present = !matches!(phase, Touch::Cancel | Touch::End);
         self.pointer.modifiers = Modifiers::default();
         self.pointer.source = ScrollSource::Touch;
         let hit = self

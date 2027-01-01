@@ -168,6 +168,7 @@ impl App {
     pub fn flush(&mut self) {
         let mut settling = false;
         for _ in 0..32 {
+            self.publish_input();
             self.rt.flush();
             if self.tree.borrow().changed {
                 self.layout();
