@@ -16,7 +16,7 @@ There is no WebAssembly build.
 
 ## Hosting a page
 
-```rust
+```rust,no_run
 use fuju::remote::Server;
 
 fn main() -> std::io::Result<()> {

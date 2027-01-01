@@ -27,7 +27,7 @@ Both browser examples print a loopback URL. Open that exact URL, including its t
 
 ## Write a view
 
-```rust
+```rust,no_run
 use fuju::prelude::*;
 
 fn details(ui: &mut Ui) {
@@ -57,6 +57,11 @@ fn main() -> Result<(), String> {
 ```
 
 The draft belongs to the open branch. To keep the draft when the branch closes, allocate the state next to `expanded` and capture it in a `move` closure.
+
+Host startup and resource loaders return error messages as `String` so existing
+callers can log or display them directly. The `?` operator also works in a
+function returning `Result<_, Box<dyn std::error::Error>>`. Applications using
+anyhow can convert a message with `.map_err(anyhow::Error::msg)?`.
 
 ## Choose a host
 
@@ -93,6 +98,12 @@ run `cargo package --locked --config 'patch.crates-io.fuju-portable-text.path="s
 - [Examples](examples) and [regression tests](tests)
 
 Use `cargo doc --all-features --no-deps --open` for the API on your platform. Run `cargo test --locked --all-features` and `cargo test --locked --all-features --examples` to check a development build. Browser transport tests open ephemeral loopback sockets. Native renderer tests on Linux require a GPU or a software Vulkan driver.
+
+The desktop test command also checks the Rust examples in this guide and
+the desktop and remote guides. Run `cargo test --locked --doc --all-features`
+to check just the examples in the documentation. The Android guide is a
+compile-only test for `cargo test --locked --doc --target aarch64-linux-android`.
+Register new guides in [src/guides.rs](src/guides.rs) under the features they use.
 
 ## Scope
 

@@ -55,6 +55,8 @@ jobs:
       - run: rustup target add --toolchain stable aarch64-apple-ios aarch64-linux-android
       - run: cargo +stable check --locked --target aarch64-apple-ios --features webview,composition
       - run: cargo +stable check --locked --target aarch64-linux-android
+      - name: Compile the Android guide against the activity host
+        run: cargo +stable test --locked --doc --target aarch64-linux-android
       - run: cargo +stable check --locked --target aarch64-linux-android --features webview
       - run: cargo +stable doc --locked --no-deps --target aarch64-apple-ios --features webview,composition
         env:

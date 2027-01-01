@@ -7,6 +7,8 @@
 ))]
 extern crate fuju_portable_text as cosmic_text;
 
+#[cfg(doctest)]
+mod guides;
 pub mod reactive;
 pub use reactive::*;
 mod animation;

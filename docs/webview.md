@@ -3,7 +3,7 @@
 Enable the optional `webview` Cargo feature. It pulls in the native host and
 the system browser bindings. Leave it off for a headless or remote server.
 
-```rust
+```rust,no_run
 use fuju::{native, webview::WebEvent};
 
 fn main() -> Result<(), String> {

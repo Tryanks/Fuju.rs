@@ -7,7 +7,7 @@ NativeActivity support.
 Use one Activity and one event loop for a window. The system can destroy
 and replace its native rendering surface while the app remains alive.
 
-```rust
+```rust,no_run
 use fuju::native::{WindowSpec, run_android, winit::platform::android::activity::AndroidApp};
 
 #[unsafe(no_mangle)]
