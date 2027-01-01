@@ -24,6 +24,13 @@ impl Node {
             }
         }
     }
+    pub(crate) fn publish_editing(&self, rt: &mut Runtime) -> bool {
+        let Some(state) = self.editing else {
+            return false;
+        };
+        let input = self.layout.visible.then(|| self.input_state()).flatten();
+        rt.run(self.scope, |cx| state.set(cx, input))
+    }
     pub(super) fn input_state(&self) -> Option<TextInputState> {
         if let Some(e) = &self.editor {
             Some(e.borrow().input_state())

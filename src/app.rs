@@ -279,10 +279,7 @@ impl App {
             if let Some(buffer) = n.edit_buffer {
                 changed |= buffer.placed(&mut self.rt, n.scope, id);
             }
-            if let Some(state) = n.editing {
-                let input = n.layout.visible.then(|| n.input_state()).flatten();
-                changed |= self.rt.run(n.scope, |cx| state.set(cx, input));
-            }
+            changed |= n.publish_editing(&mut self.rt);
             if let Some(state) = n.text_geometry {
                 changed |= self.rt.run(n.scope, |cx| state.set(cx, n.text_geometry()));
             }

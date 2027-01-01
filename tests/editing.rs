@@ -632,3 +632,42 @@ fn a_replaced_range_keeps_its_text_but_moves_and_deletes_as_one_unit() {
     app.event(Event::TextCommand(TextCommand::Delete(Movement::Forward)));
     assert_eq!(app.field(id).unwrap().text, "ab");
 }
+
+#[test]
+fn a_custom_selection_is_published_even_when_only_paint_changes() {
+    struct Client {
+        cursor: State<usize>,
+        editor: Editor,
+    }
+    impl Element for Client {
+        fn update(&mut self, rx: &Rx, inv: &mut Invalidate) {
+            let at = self.cursor.get(rx);
+            self.editor.select(at, at);
+            inv.paint();
+        }
+        fn text_input(&self) -> Option<TextInputState> {
+            Some(self.editor.input_state())
+        }
+    }
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let cursor = ui.state(0);
+        let mut client = ui
+            .element(Client {
+                cursor,
+                editor: Editor::new("hello".into()),
+            })
+            .size(120., 20.);
+        handles = Some((cursor, client.target(), client.editing()));
+    });
+    let (cursor, target, editing) = handles.unwrap();
+    app.scene();
+    assert_eq!(
+        app.peek(|rx| editing.cloned(rx)).unwrap().selection.cursor,
+        0
+    );
+    app.update(|cx| cursor.set(cx, 5));
+    let input = app.text_input(target.id()).unwrap();
+    assert_eq!(input.selection, TextSelection::caret(5));
+    assert_eq!(app.peek(|rx| editing.cloned(rx)), Some(input));
+}

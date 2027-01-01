@@ -721,21 +721,28 @@ impl View<'_> {
             }
             tree.change(id, true);
         }
-        self.rt.bind(
+        let update = tree.clone();
+        self.rt.property(
             self.scope,
-            bind(move |rx| {
-                let mut t = tree.borrow_mut();
+            move |rx| {
+                let mut t = update.borrow_mut();
                 let mut inv = Invalidate::default();
                 if let Some(el) = t.nodes.get_mut(id).and_then(|n| n.custom.as_mut()) {
                     el.update(rx, &mut inv)
                 }
+                inv
+            },
+            move |rt, inv| {
                 if inv.layout {
-                    t.change(id, true)
+                    tree.borrow_mut().change(id, true)
                 } else if inv.paint {
-                    t.repaint(id)
+                    let mut t = tree.borrow_mut();
+                    t.repaint(id);
+                    // Custom clients can move their selection without a layout
+                    // pass. Publish it before observers of this update run.
+                    t.nodes[id].publish_editing(rt);
                 }
-            }),
-            |()| {},
+            },
         );
     }
 }

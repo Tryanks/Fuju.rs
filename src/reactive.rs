@@ -644,6 +644,15 @@ impl Runtime {
         self.register(scope, Phase::Structure, compute, apply);
     }
 
+    pub(crate) fn property<T: 'static>(
+        &mut self,
+        scope: ScopeId,
+        compute: impl Fn(&Rx) -> T + 'static,
+        apply: impl FnMut(&mut Runtime, T) + 'static,
+    ) {
+        self.register(scope, Phase::Property, compute, apply);
+    }
+
     /// Side effects run after structure and property bindings. Only reads in
     /// `compute` are tracked. Changes by `apply` join the current flush.
     pub fn effect<T: 'static>(
