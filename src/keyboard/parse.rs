@@ -93,7 +93,7 @@ impl FromStr for Shortcut {
     type Err = ParseKeyError;
 
     /// Parse a logical key or a physical position in brackets. For example
-    /// "Primary+Shift+P", "Ctrl-Enter", "Ctrl++", or "Alt+[KeyQ]".
+    /// `Primary+Shift+P`, `Ctrl-Enter`, `Ctrl++`, or `Alt+[KeyQ]`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let mut rest = s.trim();
         let mut modifiers = Modifiers::default();
