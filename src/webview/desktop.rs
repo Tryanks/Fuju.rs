@@ -97,12 +97,24 @@ mod apple {
 }
 
 pub(super) struct Page {
-    pub(super) engine: WebView,
+    pub(super) engine: Rc<WebView>,
     #[cfg(target_os = "linux")]
     pub(super) host: super::linux::Host,
     ready: Arc<AtomicBool>,
     source: Source,
     bounds: Option<Bounds>,
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+impl Drop for Page {
+    fn drop(&mut self) {
+        if Rc::strong_count(&self.engine) > 1 {
+            #[cfg(target_os = "windows")]
+            let _ = self.engine.set_visible(false);
+            #[cfg(target_os = "linux")]
+            self.host.detach(&self.engine);
+        }
+    }
 }
 
 impl Page {
@@ -166,7 +178,7 @@ impl Page {
                 });
         }
         if let Some(configure) = &req.configure {
-            builder = configure(builder);
+            builder = configure(builder)?;
         }
         builder = match source {
             Source::Url(url) => builder.with_url(url.as_ref()),
@@ -177,7 +189,7 @@ impl Page {
         #[cfg(not(target_os = "linux"))]
         let engine = builder.build_as_child(window).map_err(|e| e.to_string())?;
         Ok(Self {
-            engine,
+            engine: Rc::new(engine),
             #[cfg(target_os = "linux")]
             host,
             ready,

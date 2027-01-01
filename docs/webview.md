@@ -37,7 +37,7 @@ HTML value replaces it. Give the node a size or use `.grow()`.
 
 The first time a visible rectangle is available, the host creates the child
 view. Hiding the node or its parent keeps the engine alive. Removing the
-node closes the page. Keep a page outside a virtual row if it must remain
+node detaches the page and releases the host's reference. Keep a page outside a virtual row if it must remain
 alive when scrolled away. To preload an offscreen page set
 `WebOptions::hidden_size` to a positive size in logical pixels using
 `.web_options(options)`. A request sent before the engine has opened
@@ -67,6 +67,16 @@ any navigation restrictions or page callbacks. From a native window
 callback, `host.webviews.engine(id)` borrows the live Wry web view.
 Use the extension traits re-exported under `fuju::webview::wry` for
 platform-specific operations.
+
+Use `try_configure_webview` if configuration can fail. It runs before
+creation. Returning an error skips that engine. The host retries when
+the source changes or the node is mounted again. On desktop and iOS,
+`on_webview_opened` receives a `Result<Rc<wry::WebView>, String>` on
+the window thread for each creation attempt. The callback can run
+before the first navigation completes. Use a weak reference if the
+application only needs to look up the live engine, or release the
+shared reference when the node leaves the tree. Keeping a strong
+reference can keep the page alive after the host detaches it.
 
 With a listener installed, the page can send a string with
 `window.ipc.postMessage("ready")`. The application receives
