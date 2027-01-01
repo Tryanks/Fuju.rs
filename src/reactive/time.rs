@@ -299,6 +299,9 @@ impl Runtime {
                 ready.push((id, elapsed))
             }
         }
+        if ready.is_empty() {
+            return;
+        }
         // New callbacks scheduled by another callback wait for the next turn.
         for (id, dt) in ready {
             self.run_timer(id, dt);

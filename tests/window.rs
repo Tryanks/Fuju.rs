@@ -757,3 +757,27 @@ fn the_keyboard_keeps_a_visible_caret_in_view_until_the_user_scrolls_away() {
     app.event(Event::Text("拼".into()));
     assert!(app.caret().unwrap().bottom() <= 75.01);
 }
+
+#[test]
+fn observing_geometry_does_not_drain_the_next_batch_while_placing_a_frame() {
+    let mut start = None;
+    let mut app = App::new(|ui| {
+        let height = ui.state(10.);
+        let mut view = ui.column(|_| {}).height(height);
+        let geometry = view.geometry();
+        ui.text(geometry.select(|g| g.size.height.to_string()));
+        let next = ui.inbox(move |cx, ()| {
+            height.set(cx, 30.);
+        });
+        start = Some(ui.inbox(move |cx, ()| {
+            height.set(cx, 20.);
+            next.send(()).unwrap();
+        }));
+    });
+    app.scene();
+    start.unwrap().send(()).unwrap();
+    app.flush();
+    assert!(app.semantics().iter().any(|entry| entry.name == "20"));
+    app.flush();
+    assert!(app.semantics().iter().any(|entry| entry.name == "30"));
+}

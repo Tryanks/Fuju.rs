@@ -288,6 +288,11 @@ fn main() {
 The join above makes the example deterministic. In an interactive host,
 let the worker run independently. The address wakes the UI loop.
 Messages are delivered in queue order at the start of a flush.
+`App::flush` takes the batch already waiting. It settles the visible rows,
+geometry and bindings for that batch before taking any messages posted
+during delivery. A producer can keep a stream going without extending a
+layout pass. For bulk work, batch records before posting. The inbox has
+no capacity limit.
 A closed address returns the message to the sender. Closing the receiver
 also discards undelivered messages.
 

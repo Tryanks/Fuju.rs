@@ -264,7 +264,7 @@ impl Session {
     fn present(&mut self) {
         self.app.tick();
         self.dom.focused = self.app.focused();
-        self.app.paint(&mut self.dom);
+        self.app.paint_current(&mut self.dom);
         self.dom
             .fields
             .sync_shortcuts(&self.app, &mut self.dom.messages);
