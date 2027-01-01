@@ -144,7 +144,9 @@ one and destination factor one minus source alpha.
 
 Paths are rasterized to coverage on the CPU. DirectWrite's text gamma
 correction applies to glyphs only. All native renderers cache shaped
-runs and pack glyphs into monochrome and color atlas pages. The glyph key
+runs and pack glyphs into monochrome and color atlas pages. They discard
+the least recently used runs as a long document scrolls. Glyphs already
+in the atlas remain available to newly shaped lines. The glyph key
 includes the fallback face, glyph, raster scale and a quarter-pixel offset
 on each axis. Long lines keep their full shaping context. Each frame only
 needs glyphs near the clip, so horizontal scrolling can reveal text far

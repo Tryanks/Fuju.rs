@@ -9,6 +9,7 @@ repository = "https://github.com/Tryanks/Fuju.rs"
 [features]
 default = ["native"]
 native = [
+    "dep:lru",
     "dep:ttf-parser",
     "dep:raw-window-handle",
     "dep:bytemuck",
@@ -39,6 +40,7 @@ svg = ["dep:resvg"]
 
 [dependencies]
 http = { version = "1", optional = true }
+lru = { version = "0.19.2", default-features = false, optional = true }
 slotmap = "1.1"
 taffy = "0.15.1"
 unicode-segmentation = "1.13"
