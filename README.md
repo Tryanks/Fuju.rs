@@ -14,7 +14,16 @@ cargo run --locked --no-default-features --features remote-web --example browser
 cargo run --locked --features webview --example webview
 ```
 
-The browser example prints a loopback URL. Open that exact URL, including its temporary token. Each page has independent state. Ctrl+C stops the example.
+The [request inspector](examples/inspector) is a larger application. It generates sample traffic in memory. Choose **Stream** to append batches to a virtual list of 4,096 requests. The log stops at 16,384 entries. Scroll back to pause automatic following. Click **Jump to latest** to resume it.
+
+```sh
+cargo run --locked --example inspector
+cargo run --locked --no-default-features --features remote-web --example inspector
+```
+
+Open a request, type a note and use Command+Enter or Ctrl+Enter to save it in the current session. Command+F or Ctrl+F focuses the path filter. Try filtering out the selected request or narrowing the window, then reopen the request and undo an edit. The [model](examples/inspector/model.rs) keeps drafts with their records. The [view](examples/inspector/view.rs) builds the controls, timing chart and responsive layout. The [headless tests](examples/inspector/tests.rs) drive the same code during composition and streaming.
+
+Both browser examples print a loopback URL. Open that exact URL, including its temporary token. Each page has independent state. Ctrl+C stops the example.
 
 ## Write a view
 
