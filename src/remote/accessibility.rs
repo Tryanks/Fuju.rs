@@ -116,6 +116,7 @@ impl Mirror {
             Role::Heading => "heading",
             Role::Navigation => "navigation",
             Role::Main => "main",
+            Role::Complementary => "complementary",
             Role::Region => "region",
             Role::Status => "status",
             Role::Alert => "alert",

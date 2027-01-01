@@ -60,6 +60,7 @@ pub(super) fn update(app: &App, title: &str) -> TreeUpdate {
                 Role::Heading => NativeRole::Heading,
                 Role::Navigation => NativeRole::Navigation,
                 Role::Main => NativeRole::Main,
+                Role::Complementary => NativeRole::Complementary,
                 Role::Region => NativeRole::Region,
                 Role::Status => NativeRole::Status,
                 Role::Alert => NativeRole::Alert,

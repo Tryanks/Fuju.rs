@@ -50,6 +50,8 @@ pub enum Role {
     Heading,
     Navigation,
     Main,
+    /// Supporting content such as a sidebar alongside the main document.
+    Complementary,
     Region,
     Status,
     Alert,
