@@ -351,3 +351,53 @@ fn spanning_styles_survive_line_breaks_and_stop_before_the_next_grapheme() {
     assert_eq!(layout.lines[3].runs[1].style.color, Some(Color::BLUE));
     assert_eq!(layout.lines[4].runs[0].style.color, None);
 }
+
+#[test]
+fn inline_objects_wrap_like_characters_and_keep_separate_boxes() {
+    let object = InlineObject {
+        baseline: Some(15.25),
+        ..InlineObject::new(Size::new(23.5, 18.5))
+    };
+    let text = "xx\u{fffc}\u{fffc}\u{0301}z";
+    let spans = vec![TextSpan::object(2, object), TextSpan::object(5, object)];
+    let mut app = App::new(|ui| {
+        ui.text(text)
+            .font_size(10.)
+            .width(30.)
+            .line_height(12.)
+            .wrap()
+            .spans(spans)
+            .test_id("annotated");
+    });
+    let scene = app.scene();
+    let p = app.text_geometry(app.find("annotated").unwrap()).unwrap();
+    let a = p.layout.object_rect(2).unwrap();
+    let b = p.layout.object_rect(5).unwrap();
+    assert_eq!(a.size(), object.size);
+    assert_eq!(b.size(), object.size);
+    assert!(a.y >= 12. && b.y >= a.bottom());
+    assert_eq!(a.y + 15.25, p.layout.line_at(2).unwrap().baseline);
+    assert_eq!(p.layout.character_at(b.center()), Some(5));
+    assert_eq!(p.layout.selection(2..8).count(), 2);
+    assert_eq!(p.layout.selection(5..8).next().unwrap().width, 23.5);
+    assert!(p.layout.object_rect(8).is_none());
+    assert!(scene.items.iter().all(
+        |item| !matches!(&item.paint, Paint::Text { text, .. } if text.contains(OBJECT_REPLACEMENT))
+    ));
+    let clipped = TextLayout::styled(
+        &TestFonts,
+        text,
+        &Font {
+            size: 10.,
+            ..Default::default()
+        },
+        22.,
+        TextOptions {
+            ellipsis: true,
+            ..Default::default()
+        },
+        &[TextSpan::object(2, object)],
+    );
+    assert!(clipped.object_rect(2).is_none());
+    assert_eq!(&*clipped.lines[0].runs.last().unwrap().text, "…");
+}

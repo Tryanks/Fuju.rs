@@ -40,6 +40,10 @@ impl TextGeometry {
         self.layout
             .character_at(self.transform.inverse()?.point(point))
     }
+    /// Box of a placed inline object in window coordinates, before clipping.
+    pub fn object_rect(&self, offset: usize) -> Option<Rect> {
+        Some(self.transform.bounds(self.layout.object_rect(offset)?))
+    }
     pub fn caret(&self, hit: TextHit) -> Rect {
         self.transform.bounds(self.layout.caret_rect(hit))
     }

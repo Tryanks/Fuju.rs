@@ -317,6 +317,14 @@ automatically when a fragment moves, observe `view.text_geometry()`.
 
 `TextOptions` controls alignment, direction, wrapping, line height, the number of lines and ellipsis. `line_clamp(2)` wraps and fits an ellipsis when text needs more than two lines. Pass a vector to `spans` to set fonts, colors, baseline offsets, underlines and strikethroughs. Ranges count UTF-8 bytes. An attribute inside a grapheme starts at the next grapheme. Later overlapping spans override the individual attributes they supply.
 
+Use `TextSpan::object(offset, InlineObject::new(size))` to measure a custom
+drawing at one U+FFFC. The offset is the UTF-8 start of the character.
+A plain U+FFFC without the span remains text. The object contributes its
+own width and can make a line taller. Set its first baseline or align it
+to the letters, top or bottom using `InlineAlign`. Draw at
+`layout.object_rect(offset)`. A hidden or elided box has no rectangle.
+`TextGeometry::object_rect` returns the corresponding window coordinates.
+
 For streaming text, bind the complete value. A multiline view keeps measured
 paragraphs on either side of an edit when the width, fonts and styles allow
 it. A change within a paragraph can affect all its wraps. For a growing log,

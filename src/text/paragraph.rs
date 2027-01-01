@@ -1,5 +1,7 @@
 //! Paragraph geometry belongs to the core. Each platform measures and draws
 //! the same single-line runs, using its own shaping and fallback fonts.
+mod objects;
+pub use objects::{InlineAlign, InlineObject, OBJECT_REPLACEMENT};
 mod reflow;
 mod styles;
 use styles::SpanSweep;
@@ -233,7 +235,7 @@ impl TextLayout {
             f32::INFINITY
         };
         let mut result = Self::default();
-        let mut styles = SpanSweep::new(spans, 0..text.len());
+        let mut styles = SpanSweep::new(spans, text, 0..text.len());
         let mut start = 0;
         for (end, skip) in paragraph_breaks(text).chain(std::iter::once((text.len(), 0))) {
             if result.lines.len() >= options.max_lines {
@@ -380,7 +382,7 @@ impl TextLayout {
     ) {
         for line in &self.lines[lines] {
             for run in &line.runs {
-                if run.text.is_empty() {
+                if run.text.is_empty() || run.style.object.is_some() {
                     continue;
                 }
                 let color = run.style.color.unwrap_or(color);
@@ -477,17 +479,36 @@ impl<'a> Paragraph<'a> {
         } else {
             for (i, g) in text.grapheme_indices(true) {
                 let level = bidi.as_ref().map_or(base, |b| b.levels[i]);
-                let style = styles.at(start + i);
-                if let Some(prev) = parts.last_mut()
-                    && prev.level == level
-                    && &prev.style == style
-                {
-                    prev.bytes.end += g.len();
-                } else {
+                let mut from = i;
+                let end = i + g.len();
+                let style = styles.at(start + from);
+                if style.object.is_some() && g.starts_with(OBJECT_REPLACEMENT) {
+                    // Adjacent objects stay separate. A combining mark after
+                    // one must remain addressable outside the object.
+                    from += OBJECT_REPLACEMENT.len_utf8();
                     parts.push(Part {
-                        bytes: i..i + g.len(),
+                        bytes: i..from,
                         level,
                         style: style.clone(),
+                    });
+                    if from == end {
+                        continue;
+                    }
+                }
+                let style = styles.at(start + from);
+                if let Some(prev) = parts.last_mut()
+                    && prev.level == level
+                    && prev.style.object.is_none()
+                    && &prev.style == style
+                {
+                    prev.bytes.end = end;
+                } else {
+                    let mut style = style.clone();
+                    style.object = None;
+                    parts.push(Part {
+                        bytes: from..end,
+                        level,
+                        style,
                     });
                 }
             }
@@ -504,7 +525,10 @@ impl<'a> Paragraph<'a> {
     }
     fn run(&self, bytes: Range<usize>, style: &TextStyle, rtl: bool, text: &str) -> TextRun {
         let font = style.font.as_ref().unwrap_or(self.font);
-        let mut metrics = self.system.measure(text, font);
+        let mut metrics = match style.object {
+            Some(object) => object.metrics(font, bytes.len()),
+            None => self.system.measure(text, font),
+        };
         // Some engines use the paragraph edge for the last position in
         // an isolated RTL run. The run's own endpoints are unambiguous.
         if !text.is_empty() {
@@ -606,7 +630,8 @@ impl<'a> Paragraph<'a> {
         out.truncated |= clip;
         let elided = clip && self.options.ellipsis;
         if elided {
-            let style = runs.last().map(|r| r.style.clone()).unwrap_or_default();
+            let mut style = runs.last().map(|r| r.style.clone()).unwrap_or_default();
+            style.object = None;
             let mut end = bytes.end;
             let mut ellipsis = self.run(end..end, &style, self.base.is_rtl(), "…");
             if runs.iter().map(|r| r.metrics.width).sum::<f32>() + ellipsis.metrics.width > width {
@@ -640,9 +665,13 @@ impl<'a> Paragraph<'a> {
         if runs.is_empty() {
             metrics = self.system.measure("", self.font);
         }
+        let mut object_height = None::<f32>;
         let mut minimum = self.font.size * 1.2;
         let mut carets = Vec::new();
         for run in &runs {
+            if let Some(object) = run.style.object {
+                object_height = Some(object_height.unwrap_or_default().max(object.size.height));
+            }
             let rise = run.style.rise.unwrap_or_default();
             metrics.ascent = metrics.ascent.max(run.metrics.ascent + rise);
             metrics.descent = metrics.descent.max(run.metrics.descent - rise);
@@ -667,6 +696,9 @@ impl<'a> Paragraph<'a> {
             .line_height
             .filter(|h| h.is_finite() && *h > 0.)
             .unwrap_or((metrics.ascent + metrics.descent).max(minimum));
+        let height = object_height.map_or(height, |h| {
+            height.max(h).max(metrics.ascent + metrics.descent)
+        });
         let baseline = top + (height + metrics.ascent - metrics.descent) / 2.;
         let spare = if width.is_finite() {
             (width - metrics.width).max(0.)

@@ -17,6 +17,8 @@ pub struct TextStyle {
     pub strikethrough: Option<bool>,
     /// Positive values move the baseline up.
     pub rise: Option<f32>,
+    /// Applies only to a single U+FFFC. See [TextSpan::object].
+    pub object: Option<InlineObject>,
 }
 
 impl TextStyle {
@@ -37,6 +39,7 @@ impl TextStyle {
 /// it sets, including when two spans start on different lines.
 pub(super) struct SpanSweep<'a> {
     spans: &'a [TextSpan],
+    text: &'a str,
     edges: Vec<(usize, usize, bool)>,
     active: BTreeSet<usize>,
     next: usize,
@@ -44,7 +47,7 @@ pub(super) struct SpanSweep<'a> {
 }
 
 impl<'a> SpanSweep<'a> {
-    pub(super) fn new(spans: &'a [TextSpan], range: Range<usize>) -> Self {
+    pub(super) fn new(spans: &'a [TextSpan], text: &'a str, range: Range<usize>) -> Self {
         let mut edges = Vec::new();
         for (index, span) in spans.iter().enumerate() {
             if !span.range.is_empty()
@@ -58,6 +61,7 @@ impl<'a> SpanSweep<'a> {
         edges.sort_unstable();
         Self {
             spans,
+            text,
             edges,
             active: BTreeSet::new(),
             next: 0,
@@ -88,7 +92,13 @@ impl<'a> SpanSweep<'a> {
         if self.next != before {
             self.style = TextStyle::default();
             for &index in &self.active {
-                self.style.apply(&self.spans[index].style);
+                let span = &self.spans[index];
+                self.style.apply(&span.style);
+                if span.style.object.is_some()
+                    && self.text.get(span.range.clone()) == Some("\u{fffc}")
+                {
+                    self.style.object = span.style.object;
+                }
             }
         }
         &self.style
