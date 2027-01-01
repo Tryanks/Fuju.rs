@@ -77,17 +77,14 @@ impl<K: Clone + Hash + Eq + 'static, V: 'static> Map<K, V> {
         rx.track(&signal);
     }
 
-    fn remove_all(rx: &mut Rx, map: &dyn Any) {
+    fn remove_all(rt: &mut Runtime, map: &dyn Any) {
         let map = map.downcast_ref::<Self>().unwrap();
         for signal in map.membership.borrow().values().filter_map(Weak::upgrade) {
-            rx.changed(&signal);
+            rt.changed(&signal);
         }
         for entry in map.items.values() {
-            if entry.owner.is_none()
-                && let Some(item) = rx.values.remove(entry.value.id)
-                && let Some(signal) = item.signal.get()
-            {
-                rx.changed(signal);
+            if entry.owner.is_none() {
+                rt.remove_value(entry.value.id);
             }
         }
     }
@@ -407,10 +404,8 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
     fn retire(tx: &mut Tx<'_>, entry: Entry<V>) {
         if let Some(owner) = entry.owner {
             tx.runtime.dispose(owner);
-        } else if let Some(value) = tx.runtime.rx.values.remove(entry.value.id)
-            && let Some(signal) = value.signal.get()
-        {
-            tx.runtime.changed(signal);
+        } else {
+            tx.runtime.remove_value(entry.value.id);
         }
     }
 

@@ -80,7 +80,7 @@ struct Value {
     payload: Box<dyn Any>,
     signal: OnceCell<Rc<Signal>>,
     derived: Option<ObserverId>,
-    on_remove: Option<fn(&mut Rx, &dyn Any)>,
+    on_remove: Option<fn(&mut Runtime, &dyn Any)>,
 }
 
 impl Value {
@@ -531,19 +531,25 @@ impl Runtime {
             });
         }
         for key in data.values {
-            if let Some(value) = self.rx.values.remove(key) {
-                if let Some(on_remove) = value.on_remove {
-                    on_remove(&mut self.rx, &*value.payload);
-                }
-                if let Some(signal) = value.signal.get() {
-                    self.changed(signal);
-                }
-            }
+            self.remove_value(key);
         }
         for f in data.cleanup.into_iter().rev() {
             f(&mut Tx { runtime: self })
         }
         true
+    }
+
+    // An observer can hold a weak read of one entry without ever
+    // subscribing to its collection. Wake it just as for ordinary state.
+    fn remove_value(&mut self, key: ValueId) {
+        if let Some(value) = self.rx.values.remove(key) {
+            if let Some(on_remove) = value.on_remove {
+                on_remove(self, &*value.payload);
+            }
+            if let Some(signal) = value.signal.get() {
+                self.changed(signal);
+            }
+        }
     }
 
     fn add_value<T: 'static>(&mut self, scope: ScopeId, value: T) -> Read<T> {

@@ -548,3 +548,30 @@ fn a_window_frame_outlives_the_view_requesting_it() {
     rt.tick();
     assert!(rt.peek(|rx| done.get(rx)));
 }
+
+#[test]
+fn retiring_a_collection_wakes_a_window_that_only_observes_an_entry() {
+    let mut rt = Runtime::new();
+    let root = rt.root();
+    let child = rt.child(root);
+    let rows = rt.keyed(child);
+    let item = rt.run(root, |cx| rows.insert(cx, 12, "draft"));
+    let rendered = Rc::new(Cell::new(None));
+    let output = rendered.clone();
+    rt.effect(
+        root,
+        move |rx| item.try_with(rx, |v| *v).ok(),
+        move |_, v| output.set(v),
+    );
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = wakes.clone();
+    rt.set_waker(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    assert_eq!(rendered.get(), Some("draft"));
+    rt.dispose(child);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    rt.flush();
+    assert_eq!(rendered.get(), None);
+    assert!(!rt.has_pending());
+}
