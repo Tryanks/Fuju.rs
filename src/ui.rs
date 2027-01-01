@@ -164,6 +164,12 @@ pub trait Element: 'static {
         None
     }
 }
+impl<E: Element> From<E> for Box<dyn Element> {
+    fn from(element: E) -> Self {
+        Box::new(element)
+    }
+}
+
 struct Painted<F>(F);
 impl<F: Fn(&mut Canvas<'_>) + 'static> Element for Painted<F> {
     fn paint(&self, canvas: &mut Canvas<'_>) {
@@ -652,23 +658,25 @@ impl Ui<'_> {
     pub fn canvas(&mut self, paint: impl Fn(&mut Canvas<'_>) + 'static) -> View<'_> {
         self.element(Painted(paint))
     }
-    pub fn element(&mut self, element: impl Element) -> View<'_> {
-        Self::attach(self.add(), element)
+    /// Mount a custom leaf. Both a concrete [Element] and a
+    /// `Box<dyn Element>` from a runtime-selected factory work here.
+    pub fn element(&mut self, element: impl Into<Box<dyn Element>>) -> View<'_> {
+        Self::attach(self.add(), element.into())
     }
     /// Mount ordinary children under a custom element. The element controls
     /// their size, placement and drawing order through [Element::layout].
     pub fn element_with_children(
         &mut self,
-        element: impl Element,
+        element: impl Into<Box<dyn Element>>,
         children: impl FnOnce(&mut Ui),
     ) -> View<'_> {
         let v = self
             .container(children)
             .modify(|n| n.layout.placed = Some(Vec::new()));
-        Self::attach(v, element)
+        Self::attach(v, element.into())
     }
-    fn attach<'a>(view: View<'a>, element: impl Element) -> View<'a> {
-        let v = view.modify(|n| n.custom = Some(Box::new(element)));
+    fn attach<'a>(view: View<'a>, element: Box<dyn Element>) -> View<'a> {
+        let v = view.modify(|n| n.custom = Some(element));
         let id = v.id;
         let tree = v.tree.clone();
         v.rt.bind(
@@ -745,6 +753,28 @@ pub struct View<'a> {
 impl View<'_> {
     pub fn id(&self) -> NodeId {
         self.id
+    }
+    /// Like [Ui::effect] in the scope that built this view. A decorator can
+    /// subscribe to placement or interaction and still return the same view.
+    pub fn effect<T: 'static>(
+        &mut self,
+        read: impl Fn(&Rx) -> T + 'static,
+        apply: impl FnMut(&mut Cx, T) + 'static,
+    ) {
+        self.rt.effect(self.scope, read, apply)
+    }
+    /// Attach a weak delivery address without borrowing the parent builder.
+    /// The address closes with the current mounting scope, as in [Ui::inbox].
+    pub fn inbox<T: Send + 'static>(
+        &mut self,
+        receive: impl FnMut(&mut Cx, T) + 'static,
+    ) -> Addr<T> {
+        self.rt.inbox(self.scope, receive)
+    }
+    /// Register cleanup with this view's existing scope. Hiding or moving
+    /// a view does not dispose the scope.
+    pub fn on_dispose(&mut self, cleanup: impl FnOnce() + 'static) {
+        self.rt.on_dispose(self.scope, cleanup)
     }
     pub fn interaction(&mut self) -> Read<Interaction> {
         let mut t = self.tree.borrow_mut();

@@ -212,6 +212,45 @@ passed to `bind` or `group` inside bindings and event callbacks. The
 derive `PartialEq`. A true comparison retains the old value, including its
 callbacks. Values may be owned and non-cloneable.
 
+### Attaching behavior to an existing view
+
+A helper can accept a view, subscribe to its geometry and return the
+view for further configuration. The parent `Ui` remains borrowed for
+the lifetime of that view. The subscriptions, inbox and cleanup below
+all belong to the scope that built the view.
+
+```rust
+use fuju::{Addr, prelude::*};
+
+fn link_scroller(
+    mut view: View<'_>,
+    report: impl Fn(Option<Point>) + 'static,
+    connect: impl FnOnce(Addr<Point>),
+) -> View<'_> {
+    let target = view.target();
+    let offset = view.geometry();
+    let report = std::rc::Rc::new(report);
+    let notify = report.clone();
+    view.effect(
+        move |rx| offset.get(rx),
+        move |_, g| {
+            if g.arranged {
+                notify(Some(g.scroll));
+            }
+        },
+    );
+    connect(view.inbox(move |cx, p| target.scroll_to(cx, p)));
+    view.on_dispose(move || report(None));
+    view
+}
+```
+
+A `Branch::group` builder can return this decorated view. Moving the
+group keeps its address. Removing the group closes the address, even
+if another group later appears under the same key. Both `ui.element`
+and `ui.element_with_children` accept a concrete element or a
+`Box<dyn Element>` selected by an application factory.
+
 ## Tasks and lifetimes
 
 Calling a helper function leaves the current scope unchanged. `ui.scope`
