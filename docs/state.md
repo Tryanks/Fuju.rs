@@ -77,6 +77,16 @@ remove a row before its old child bindings run. `ui.effect(compute, apply)`
 tracks reads in `compute` only. Writes by `apply` join the same flush.
 The runtime stops a feedback loop after 100 runs of one observer in a flush.
 
+### Models with their own storage
+
+Prefer `State` or `Keyed` for data the UI owns. An existing model can
+expose a `Dependency` alongside its value. Call `dependency.track(rx)`
+inside the model's getter. Once a write is complete, call
+`dependency.invalidate(tx)`, including when the value is removed. The
+runtime coalesces notifications and refreshes a memo read in the same batch.
+An unreported write leaves the previous result on screen. Give each window
+its own subscription point when sharing a model between runtimes.
+
 ## Keys and row state
 
 Use `ui.each_by(snapshot, key, build)` for small collections supplied as
@@ -311,6 +321,9 @@ returns true. Each returns a `Timer` that follows its scope. Use
 `timer.cancel(cx)` to stop it early.
 
 - `next_frame` runs on a tick, before layout.
+- `cx.next_window_frame` runs at the same time but belongs to the root.
+  Use it for shared animation or repaint queues that outlive the initiating
+  control. Capture a weak handle to anything that might disappear.
 - `after_frame` queues work for the UI turn after a primary paint. This is
   useful when a new branch first needs its arranged geometry. Capturing a
   secondary scene leaves these waiters alone. Completion means that the host
