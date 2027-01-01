@@ -38,6 +38,12 @@ subtracts the larger inset on each edge. A host can supply new values
 with `App::update_window` and `App::set_language`. Reduced motion makes
 `ui.animate` finish immediately, including a transition already running.
 
+A field follows its caret inside the editor and in enclosing scroll views.
+When the visual viewport shrinks, Fuju keeps a previously visible caret in
+view. If the user has scrolled away, the next edit brings it back. Give the
+scroll view room to move the last line above the keyboard by applying the
+larger of the safe-area and keyboard insets to its parent.
+
 The native host follows system language and appearance. Apple platforms
 and Windows send accessibility setting changes. Linux subscribes to
 the desktop settings portal when available. It reads the language from

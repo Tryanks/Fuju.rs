@@ -32,6 +32,7 @@ pub struct App {
     size: Size,
     scale: f32,
     focus: Option<NodeId>,
+    follow_caret: Option<NodeId>,
     focus_path: Vec<NodeId>,
     hover: Option<NodeId>,
     pressed: Option<NodeId>,
@@ -77,6 +78,7 @@ impl App {
             size: WindowInfo::default().size,
             scale: 1.,
             focus: None,
+            follow_caret: None,
             focus_path: vec![],
             hover: None,
             pressed: None,
@@ -166,6 +168,14 @@ impl App {
         if t.layout_dirty || t.structure {
             t.compute(self.fonts.as_ref(), self.size);
         }
+        // Placing an editor consumes its one-shot request to follow the
+        // insertion point. Its containing scroll views need that request too.
+        if let Some(id) = self.focus
+            && let Some(editor) = t.nodes.get(id).and_then(|n| n.editor.as_ref())
+            && editor.borrow().follow
+        {
+            self.follow_caret = Some(id);
+        }
         t.place_all(self.fonts.as_ref(), self.size);
     }
     pub fn flush(&mut self) {
@@ -186,6 +196,7 @@ impl App {
             // moving any node. Finish publication even in that case.
             if self.sync_overlays()
                 || self.release_inactive_targets()
+                || self.reveal_caret()
                 || self.deliver_requests()
                 || self.report_scroll()
             {
