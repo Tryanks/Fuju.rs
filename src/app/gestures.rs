@@ -280,6 +280,64 @@ impl App {
         !changes.is_empty()
     }
 
+    // Last in the key route, after editors, application shortcuts and
+    // activation. A key press may pass an edge to an enclosing viewport.
+    pub(super) fn scroll_key(&mut self, path: &[NodeId], key: &str, m: Modifiers) -> bool {
+        if m.ctrl || m.meta || m.alt {
+            return false;
+        }
+        if matches!(key, " " | "Space" | "ArrowUp" | "ArrowDown") && self.input_purpose().is_some()
+        {
+            // Space still has to reach text input. A single-line editor
+            // leaves vertical arrows available to the application.
+            return false;
+        }
+        let mut tree = self.tree.borrow_mut();
+        for &id in path {
+            let n = &mut tree.nodes[id];
+            if !n.scrollable || !n.user_scroll || !n.effective_enabled || n.editor.is_some() {
+                continue;
+            }
+            let vertical = n.style.overflow.y == taffy::Overflow::Scroll;
+            let along = |amount: f32| {
+                if vertical {
+                    Point::new(0., amount)
+                } else if n.style.direction.is_rtl() {
+                    Point::new(-amount, 0.)
+                } else {
+                    Point::new(amount, 0.)
+                }
+            };
+            let line = 40.;
+            let page = 0.875
+                * if vertical {
+                    n.content_size.height
+                } else {
+                    n.content_size.width
+                };
+            let delta = match key {
+                "ArrowUp" => Point::new(0., -line),
+                "ArrowDown" => Point::new(0., line),
+                "ArrowLeft" => Point::new(-line, 0.),
+                "ArrowRight" => Point::new(line, 0.),
+                "PageUp" => along(-page),
+                "PageDown" => along(page),
+                " " | "Space" => along(if m.shift { -page } else { page }),
+                "Home" => along(f32::NEG_INFINITY),
+                "End" => along(f32::INFINITY),
+                _ => return false,
+            };
+            if n.scroll_by(delta) != Point::ZERO {
+                n.scroll_source = ScrollSource::Keyboard;
+                tree.changed = true;
+                drop(tree);
+                self.cancel_scroll();
+                return true;
+            }
+        }
+        false
+    }
+
     /// A wheel delta is in logical pixels. Supply a phase for a continuous
     /// trackpad gesture and its momentum, and None for independent events.
     pub fn wheel(

@@ -1218,15 +1218,14 @@ impl App {
                 if key == "Tab" && !modifiers.ctrl && !modifiers.meta {
                     return self.tab(modifiers.shift);
                 }
-                if !repeat
-                    && matches!(key.as_str(), "Enter" | " " | "Space")
+                if matches!(key.as_str(), "Enter" | " " | "Space")
                     && self
                         .focus
                         .is_some_and(|id| self.tree.borrow().nodes[id].clickable)
                 {
-                    return self.route(&path, &Event::Activate);
+                    return !repeat && self.route(&path, &Event::Activate);
                 }
-                false
+                self.scroll_key(&path, key, *modifiers)
             }
             _ => self.route(&path, &event),
         }

@@ -583,6 +583,16 @@ also receives cancellation when ownership changes.
 
 `scroll`, `scroll_x` and `scroll_both` choose the axes. For a fixed inner viewport inside a flex scroller, set `layout(|s| s.flex_shrink = 0.)` to keep the parent from shrinking that viewport. A trackpad gesture with reported phases stays with the same viewport, while a new scroll at the edge can reach an outer viewport. Control or Meta with the wheel is left to the application's zoom handler. Use `Event::Scrolled` to observe actual changes and `ScrollSource::is_user` to distinguish user input from focus, layout and programmatic scrolling.
 
+Move focus into the viewport or one of its children to scroll by keyboard.
+After application handlers, shortcuts and editors have had a chance to
+handle the key, arrows move by 40 logical pixels. Page Up, Page Down,
+Shift+Space and Space move by seven eighths of a page. Home and End go
+to the start and end. Space activates a focused button or types a space
+in an editable field first. A key can reach an outer scroller at an edge.
+Keyboard motion reports `ScrollSource::Keyboard` and respects
+`user_scroll(false)`. Horizontal offsets count from the left. A right-to-left
+strip starts at the right edge, so Page Down moves toward smaller offsets.
+
 A viewport can opt into middle-button scrolling with `.middle_scroll(true)`.
 Hold the button and move away from the press to scroll. The innermost
 participating viewport with overflow keeps the gesture, even at its edge.

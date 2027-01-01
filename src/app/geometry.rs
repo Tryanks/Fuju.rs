@@ -274,7 +274,12 @@ impl Tree {
             let l = node.layout.result;
             Some(ChildGeometry {
                 id,
-                layout: Rect::new(l.location.x, l.location.y, l.size.width, l.size.height),
+                layout: Rect::new(
+                    l.location.x + parent.content_shift_x(),
+                    l.location.y,
+                    l.size.width,
+                    l.size.height,
+                ),
                 geometry: node.geometry(),
             })
         })

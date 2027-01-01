@@ -2,6 +2,17 @@ use super::*;
 use taffy::prelude::length;
 
 impl Node {
+    // Taffy lays overflowing RTL children out to the left of the viewport.
+    // Fuju's geometry, access actions and scroll offsets count from the
+    // physical left edge of the whole content on both writing directions.
+    pub(super) fn content_shift_x(&self) -> f32 {
+        if self.scrollable && self.editor.is_none() && self.style.direction.is_rtl() {
+            self.scroll_max.x
+        } else {
+            0.
+        }
+    }
+
     pub(super) fn typeset(&mut self, fonts: &dyn TextSystem, width: f32) {
         let width = width.max(0.);
         if self.text_width == width {
@@ -552,6 +563,9 @@ impl Tree {
             n.effective_opacity = opacity;
             n.effective_enabled = enabled;
             if n.scrollable && n.editor.is_none() {
+                let at_start = n.style.direction.is_rtl()
+                    && n.scroll_source == ScrollSource::Layout
+                    && n.scroll.x == n.scroll_max.x;
                 n.scroll_max = Point::new(
                     if n.style.overflow.x == taffy::Overflow::Scroll {
                         l.scroll_width().max(0.)
@@ -566,10 +580,14 @@ impl Tree {
                         0.
                     },
                 );
-                n.scroll.x = n.scroll.x.clamp(0., n.scroll_max.x);
+                n.scroll.x = if at_start {
+                    n.scroll_max.x
+                } else {
+                    n.scroll.x.clamp(0., n.scroll_max.x)
+                };
                 n.scroll.y = n.scroll.y.clamp(0., n.scroll_max.y);
                 let y = if n.list.is_some() { 0. } else { n.scroll.y };
-                world = world * Affine::translate(-n.scroll.x, -y)
+                world = world * Affine::translate(n.content_shift_x() - n.scroll.x, -y)
             }
             self.order.push(id);
             self.paint_order.push((id, false));
