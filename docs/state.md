@@ -155,6 +155,16 @@ Keep the list view's `target()` to drive it from events. `scroll_to_row` accepts
 
 `ListInfo::offset` and `max_offset` use double precision. The list subtracts the scroll distance before converting mounted positions to local `f32` coordinates. This keeps short wheel movements and fractional row gaps intact even in a long document. Use `scroll_by` for relative movement and `scroll_to_row` or `restore_position` for distant jumps. The generic window geometry and absolute `scroll_to` use `f32` and can lose precision at large offsets.
 
+For scrollbars and location markers, take a `ListMetrics` handle with
+`view.list_metrics()` or `app.list_metrics(id)`. It reads the same index
+used for scroll jumps without copying it. `extent()` includes gaps,
+`row(index)` excludes the following gap, and `measured(index)` distinguishes
+actual heights from estimates. `position(y)` and `offset(position)` convert
+between logical positions and distances in the document. The origin excludes
+padding. The handle is weak and queries outside a settled layout may return
+`None`. These queries do not subscribe to changes. Use `list_info()` to
+observe the viewport and query the index in response.
+
 Use `remeasure` when an external source such as a font service changes the intrinsic sizes of a range of rows.
 
 ### Mixing different views

@@ -216,9 +216,7 @@ impl Ui<'_> {
                     follow: false,
                 },
                 control: Default::default(),
-                refresh: Box::new(move |rt, tree, id, opts, control| {
-                    window.borrow_mut().refresh(rt, tree, id, opts, control)
-                }),
+                rows: window,
             }))
         })
     }
@@ -231,13 +229,49 @@ struct Options {
     follow: bool,
 }
 
-type Refresh =
-    Box<dyn FnMut(&mut Runtime, &TreeRef, NodeId, &mut Options, &mut ListControl) -> bool>;
+mod metrics;
+pub use metrics::ListMetrics;
+
+// Both the layout pass and the public coordinate queries use the same
+// height index. Only the list and its key observer keep the rows alive.
+trait Rows {
+    fn refresh(
+        &self,
+        rt: &mut Runtime,
+        tree: &TreeRef,
+        id: NodeId,
+        opts: &mut Options,
+        control: &mut ListControl,
+    ) -> bool;
+    fn heights(&self) -> Option<std::cell::Ref<'_, Heights>>;
+}
+
+impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)> Rows
+    for RefCell<Window<K, T, F>>
+{
+    fn refresh(
+        &self,
+        rt: &mut Runtime,
+        tree: &TreeRef,
+        id: NodeId,
+        opts: &mut Options,
+        control: &mut ListControl,
+    ) -> bool {
+        self.borrow_mut().refresh(rt, tree, id, opts, control)
+    }
+    fn heights(&self) -> Option<std::cell::Ref<'_, Heights>> {
+        let window = self.try_borrow().ok()?;
+        if window.changed || window.heights.rows.len() != window.heights.sums.len() {
+            return None;
+        }
+        Some(std::cell::Ref::map(window, |w| &w.heights))
+    }
+}
 
 pub(crate) struct ListState {
     options: Options,
     pub(super) control: ListControl,
-    refresh: Refresh,
+    rows: Rc<dyn Rows>,
 }
 
 impl ListState {
@@ -293,7 +327,9 @@ pub(crate) fn refresh_lists(rt: &mut Runtime, tree: &TreeRef) -> bool {
             }
         };
         // No tree borrow can span user code, including row disposal.
-        changed |= (state.refresh)(rt, tree, id, &mut state.options, &mut state.control);
+        changed |= state
+            .rows
+            .refresh(rt, tree, id, &mut state.options, &mut state.control);
         if let Some(n) = tree.borrow_mut().nodes.get_mut(id) {
             n.list = Some(state)
         }

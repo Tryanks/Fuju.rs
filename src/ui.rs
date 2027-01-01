@@ -1125,6 +1125,7 @@ mod branch;
 pub use branch::Branch;
 mod list;
 mod list_control;
+pub use list::ListMetrics;
 pub(crate) use list::refresh_lists;
 use list_control::ListRequest;
 pub use list_control::{ListAlign, ListInfo, ListPosition, ListRow};
