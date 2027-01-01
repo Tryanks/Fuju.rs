@@ -182,8 +182,8 @@ Use `remeasure` when an external source such as a font service changes the intri
 Use `ui.compose` when the application receives a description of a region
 whose members have different types. The first closure reads state. The
 second emits sibling keys in the desired order, using ordinary control
-flow. Only those two closures run on every change. The builder of each
-member runs once, including when that member moves.
+flow. A builder passed to `once`, `bind` or `group` runs once for a
+member, including when that member moves.
 
 ```rust
 use fuju::prelude::*;
@@ -221,6 +221,60 @@ passed to `bind` or `group` inside bindings and event callbacks. The
 `bind_by` and `group_by` variants accept a comparison for data that cannot
 derive `PartialEq`. A true comparison retains the old value, including its
 callbacks. Values may be owned and non-cloneable.
+
+### Hosting a tree described by the application
+
+An application that already produces boxes with resolved properties
+can emit each box with `Branch::node`. Use it when both properties and
+listeners come from a description that may change together. The key
+identifies the box among its siblings. A match preserves its identity,
+focus, scroll position and mounting scope.
+
+```rust
+use fuju::{App, Presentation};
+
+fn main() {
+    let mut app = App::new(|_| {});
+    let count = app.mount(|ui| {
+        let count = ui.state(0_u32);
+        ui.compose(move |rx| count.get(rx), move |branch, n| {
+            let label = Presentation {
+                test_id: "total".into(),
+                text: Some(format!("Total {n}").into()),
+                ..Default::default()
+            };
+            branch.node("total", label, |view, _| {
+                view.on_activate(move |cx| count.update(cx, |n| *n += 1));
+            }, |_| {});
+        });
+        count
+    });
+    app.flush();
+    let id = app.find("total").unwrap();
+    app.update(|cx| count.set(cx, 12));
+    assert_eq!(app.find("total"), Some(id));
+}
+```
+
+The configuration closure runs for **each emission**. Bindings, effects,
+event handlers and custom elements from the previous description expire.
+Use the second argument (`fresh`) to install an inbox or a disposal hook
+once. Emit the children in the last closure. To delegate measurement and
+placement, call `view.set_element(element, true)`. With `false`, ordinary
+layout places children and the element can supply custom painting.
+
+Use `view.observe_geometry` for the final position and scroll offset, or
+`view.observe_children` for the children's window rectangles in order.
+Replacing the listener on an unchanged box does not report the same
+measurement again. Update a model in the callback only if the result
+changes what should be displayed.
+
+For an application-owned editor, supply one `Rc<RefCell<Editor>>` to
+one box at a time. Reuse it across emissions to preserve selection, undo
+history and composition. An `on_edit` handler can borrow the editor after
+the edit, including changes to the selection. After changing the editor
+in the application, invalidate the source of the description. Use
+`editor.geometry()` to query the last mounted text layout.
 
 ### Attaching behavior to an existing view
 

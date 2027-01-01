@@ -190,7 +190,7 @@ impl PopupOptions {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Overlay {
-    pub open: State<bool>,
+    pub open: Option<State<bool>>,
     pub options: PopupOptions,
 }
 
@@ -243,7 +243,10 @@ impl Ui<'_> {
                     };
                 })
                 .prop(current, false, move |n, options: PopupOptions| {
-                    n.overlay = Some(Overlay { open, options });
+                    n.overlay = Some(Overlay {
+                        open: Some(open),
+                        options,
+                    });
                     n.role = if options.mode == PopupMode::Modal {
                         Role::Dialog
                     } else {

@@ -147,7 +147,12 @@ impl Node {
             }
             c.fill_brush(rect, corners, gradient.brush(rect));
         }
-        if color.a > 0 || self.border != Edges::ZERO {
+        if self.dashed && self.border != Edges::ZERO {
+            if color.a > 0 {
+                c.panel(rect, color, corners, Edges::ZERO, Color::TRANSPARENT);
+            }
+            c.dashed_border(rect, corners, self.border, self.border_color);
+        } else if color.a > 0 || self.border != Edges::ZERO {
             c.panel(rect, color, corners, self.border, self.border_color);
         }
         if let Some(image) = &self.image {
@@ -178,6 +183,13 @@ impl Node {
                 .as_ref()
                 .map_or(0..self.text_layout.lines.len(), |r| r.painted.clone());
             self.text_layout.paint_background(&mut c, p, lines.clone());
+            if let Some(annotations) = &self.annotations {
+                for (range, fill) in &annotations.marks {
+                    for r in self.text_layout.selection_in(range.clone(), lines.clone()) {
+                        c.fill(r.offset(p), *fill, 0.);
+                    }
+                }
+            }
             if let Some(e) = &self.editor {
                 let e = e.borrow();
                 if e.text().is_empty() && !e.is_composing() && !self.placeholder.is_empty() {

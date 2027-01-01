@@ -82,6 +82,9 @@ pub(super) fn update(app: &App, title: &str) -> TreeUpdate {
         } else if !entry.name.is_empty() {
             node.set_label(entry.name)
         }
+        if let Some(active) = entry.active_descendant {
+            node.set_active_descendant(NodeId(active.to_u64()));
+        }
         let info = entry.info;
         if !info.description.is_empty() {
             node.set_description(info.description);

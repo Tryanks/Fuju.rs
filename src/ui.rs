@@ -179,6 +179,7 @@ impl<F: Fn(&mut Canvas<'_>) + 'static> Element for Painted<F> {
 }
 
 pub(crate) type TreeRef = Rc<RefCell<Tree>>;
+pub(crate) type EditHandler = Box<dyn FnMut(&mut Cx)>;
 pub(crate) type Handler = Box<dyn FnMut(&mut Cx, &Event) -> bool>;
 type Adjustment = Box<dyn Fn(&mut Arrangement)>;
 mod inline;
@@ -212,6 +213,7 @@ pub(crate) struct Node {
     pub enabled: bool,
     pub focusable: bool,
     pub tab_index: i32,
+    pub tab_scope: bool,
     pub selected: bool,
     pub actions: Vec<ActionHandler>,
     pub shortcuts: Vec<Binding>,
@@ -249,6 +251,8 @@ pub(crate) struct Node {
     pub opacity: f32,
     pub border: Edges,
     pub border_color: Color,
+    pub dashed: bool,
+    pub annotations: Option<Box<presentation::Annotations>>,
     pub corners: Corners,
     pub shadows: Vec<BoxShadow>,
     pub text: Option<Arc<str>>,
@@ -263,6 +267,7 @@ pub(crate) struct Node {
     pub text_width: f32,
     pub text_revision: Option<Box<TextRevision>>,
     pub editor: Option<edit::SharedEditor>,
+    pub edits: Vec<EditHandler>,
     pub edit_buffer: Option<EditBuffer>,
     pub editing: Option<State<Option<TextInputState>>>,
     pub value: Option<State<String>>,
@@ -284,6 +289,7 @@ pub(crate) struct Node {
     pub geometry: Option<State<Geometry>>,
     pub child_geometry: Option<State<Rc<[ChildGeometry]>>>,
     pub adjust: Option<Adjustment>,
+    pub observations: Option<Box<crate::app::Observations>>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Interaction {
@@ -329,11 +335,7 @@ impl Tree {
         Rc::new(RefCell::new(tree))
     }
     fn insert(&mut self, parent: Option<NodeId>, scope: ScopeId) -> NodeId {
-        let style = Style {
-            flex_direction: taffy::FlexDirection::Column,
-            flex_shrink: 0.,
-            ..Default::default()
-        };
+        let style = presentation::column_style();
         let id = self.nodes.insert(Node {
             properties: Properties::default(),
             font_size: None,
@@ -361,6 +363,7 @@ impl Tree {
             enabled: true,
             focusable: false,
             tab_index: Default::default(),
+            tab_scope: false,
             selected: false,
             actions: vec![],
             shortcuts: vec![],
@@ -398,6 +401,8 @@ impl Tree {
             opacity: 1.,
             border: Edges::ZERO,
             border_color: Color::TRANSPARENT,
+            dashed: false,
+            annotations: None,
             corners: Corners::ZERO,
             shadows: vec![],
             text: None,
@@ -412,6 +417,7 @@ impl Tree {
             text_width: f32::NAN,
             text_revision: None,
             editor: None,
+            edits: Vec::new(),
             edit_buffer: None,
             editing: None,
             value: None,
@@ -433,6 +439,7 @@ impl Tree {
             geometry: None,
             child_geometry: None,
             adjust: None,
+            observations: None,
         });
         if let Some(parent) = parent {
             self.nodes[parent].children.push(id)
@@ -540,6 +547,7 @@ impl Ui<'_> {
     pub(crate) fn add(&mut self) -> View<'_> {
         let id = self.tree.borrow_mut().insert(Some(self.parent), self.scope);
         View {
+            refreshed: false,
             tree: self.tree.clone(),
             id,
             rt: self.rt,
@@ -565,6 +573,7 @@ impl Ui<'_> {
             "expected a window builder"
         );
         View {
+            refreshed: false,
             rt: self.rt,
             tree: self.tree.clone(),
             id: self.parent,
@@ -633,7 +642,7 @@ impl Ui<'_> {
         editor.borrow_mut().convention = convention;
         v.modify(move |n| {
             n.text = Some(editor.borrow().text().into());
-            n.editor = Some(editor);
+            n.attach_editor(Some(editor));
             n.edit_buffer = Some(buffer);
         })
     }
@@ -650,7 +659,7 @@ impl Ui<'_> {
         let mut editor = Editor::default();
         editor.convention = self.tree.borrow().editing_convention;
         let mut v = self.field().modify(|n| {
-            n.editor = Some(Rc::new(RefCell::new(editor)));
+            n.attach_editor(Some(Rc::new(RefCell::new(editor))));
             n.value = Some(value);
         });
         v.set_text(value);
@@ -677,11 +686,33 @@ impl Ui<'_> {
         Self::attach(v, element.into())
     }
     fn attach<'a>(view: View<'a>, element: Box<dyn Element>) -> View<'a> {
-        let v = view.modify(|n| n.custom = Some(element));
-        let id = v.id;
-        let tree = v.tree.clone();
-        v.rt.bind(
-            v.scope,
+        let mut view = view;
+        let layout = view.tree.borrow().nodes[view.id].layout.placed.is_some();
+        view.set_element(element, layout);
+        view
+    }
+}
+impl View<'_> {
+    /// Add custom measurement and paint to the current box. If layout is
+    /// true the element also places children through Element::layout.
+    pub fn set_element(&mut self, element: Box<dyn Element>, layout: bool) {
+        let id = self.id;
+        let tree = self.tree.clone();
+        {
+            let mut tree = tree.borrow_mut();
+            let node = &mut tree.nodes[id];
+            assert!(
+                node.custom.is_none(),
+                "each view can host one custom element"
+            );
+            node.custom = Some(element);
+            if layout {
+                node.layout.placed.get_or_insert_default();
+            }
+            tree.change(id, true);
+        }
+        self.rt.bind(
+            self.scope,
             bind(move |rx| {
                 let mut t = tree.borrow_mut();
                 let mut inv = Invalidate::default();
@@ -694,8 +725,9 @@ impl Ui<'_> {
             }),
             |()| {},
         );
-        v
     }
+}
+impl Ui<'_> {
     /// Swap a branch when its key changes. Only the mounted branch owns resources.
     pub fn switch<K: Clone + PartialEq + 'static>(
         &mut self,
@@ -750,6 +782,7 @@ pub struct View<'a> {
     pub(crate) tree: TreeRef,
     pub(crate) id: NodeId,
     pub(crate) scope: ScopeId,
+    refreshed: bool,
 }
 impl View<'_> {
     pub fn id(&self) -> NodeId {
@@ -820,8 +853,20 @@ impl View<'_> {
             }
         })
     }
+    // A retained box may already have valid layout and draw caches
+    // when a decorator first appears in its configuration.
+    fn restyle(self, layout: bool, f: impl FnOnce(&mut Node)) -> Self {
+        {
+            let mut tree = self.tree.borrow_mut();
+            f(&mut tree.nodes[self.id]);
+            if self.refreshed {
+                tree.change(self.id, layout);
+            }
+        }
+        self
+    }
     pub fn layout(self, f: impl FnOnce(&mut Style)) -> Self {
-        self.modify(|n| f(&mut n.style))
+        self.restyle(true, |n| f(&mut n.style))
     }
     /// Bind a subset of the layout properties without rebuilding this view.
     pub fn layout_with<T: 'static>(
@@ -922,10 +967,10 @@ impl View<'_> {
         self.property(Property::Gradient, gradient, |n, v| n.gradient = Some(v))
     }
     pub fn hover(self, c: Color) -> Self {
-        self.modify(|n| n.hot = Some(c))
+        self.restyle(false, |n| n.hot = Some(c))
     }
     pub fn pressed(self, c: Color) -> Self {
-        self.modify(|n| n.active = Some(c))
+        self.restyle(false, |n| n.active = Some(c))
     }
     pub fn color(self, c: impl Input<Color>) -> Self {
         self.property(Property::Color, c, |n, c| n.color = Some(c))
@@ -989,18 +1034,22 @@ impl View<'_> {
         })
     }
     pub fn wrap(self) -> Self {
-        self.modify(|n| {
+        self.restyle(true, |n| {
             n.properties.wrap = true;
             n.text_options.wrap = true;
             n.style.flex_shrink = 1.;
             n.style.min_size.width = length(0.)
         })
     }
+    /// Draw the current border as dashes, following the corner radii.
+    pub fn dashed(self) -> Self {
+        self.restyle(false, |n| n.dashed = true)
+    }
     pub fn border(self, w: f32, c: Color) -> Self {
         self.borders(Edges::all(w), c)
     }
     pub fn shadow(self, offset: Point, blur: f32, c: Color) -> Self {
-        self.modify(|n| {
+        self.restyle(false, |n| {
             n.properties.appended_shadows += 1;
             n.shadows.push(BoxShadow {
                 offset,
@@ -1069,6 +1118,10 @@ impl View<'_> {
             n.focusable = true;
             n.tab_index = index
         })
+    }
+    /// Keep Tab and Shift+Tab within this subtree while it contains focus.
+    pub fn tab_scope(self) -> Self {
+        self.modify(|n| n.tab_scope = true)
     }
     pub fn focusable(self) -> Self {
         self.modify(|n| n.focusable = true)
@@ -1145,7 +1198,7 @@ impl View<'_> {
         })
     }
     pub fn placeholder(self, s: impl Into<String>) -> Self {
-        self.modify(|n| n.placeholder = s.into())
+        self.restyle(true, |n| n.placeholder = s.into())
     }
     /// Receive paste commands from this node and its descendants, including
     /// the browser's own menu in a native field. Return true to take over
@@ -1194,7 +1247,9 @@ impl View<'_> {
 mod canvas;
 pub(crate) use canvas::LocalPaint;
 mod branch;
+mod presentation;
 pub use branch::Branch;
+pub use presentation::Presentation;
 mod list;
 mod list_control;
 pub use list::ListMetrics;
@@ -1217,6 +1272,7 @@ pub(crate) enum Request {
     Reveal(NodeId),
     Scroll(NodeId, Point),
     ScrollBy(NodeId, Point),
+    ScrollAt(NodeId, Point, Point),
     List(NodeId, ListRequest),
     Action(NodeId, Box<dyn std::any::Any>),
     FocusAction(Box<dyn std::any::Any>),
@@ -1257,12 +1313,25 @@ impl Target {
         self.requests
             .update(cx, |queue| queue.push(Request::ScrollBy(self.id, delta)))
     }
+    /// Scroll at a window point during e.g. a selection drag. Only act
+    /// while the hit remains in this subtree. An enclosing scroll view
+    /// can handle the request when the inner content cannot move.
+    pub fn scroll_at(self, cx: &mut Cx, position: Point, delta: Point) {
+        self.requests.update(cx, |queue| {
+            queue.push(Request::ScrollAt(self.id, position, delta))
+        })
+    }
     pub fn scroll_to(self, cx: &mut Cx, offset: Point) {
         self.requests
             .update(cx, |queue| queue.push(Request::Scroll(self.id, offset)))
     }
 }
 impl View<'_> {
+    /// Request focus after mounting and placement. The view must be focusable.
+    pub fn take_focus(&mut self) {
+        let target = self.target();
+        self.rt.run(self.scope, |cx| target.focus(cx));
+    }
     pub fn target(&self) -> Target {
         Target {
             id: self.id,

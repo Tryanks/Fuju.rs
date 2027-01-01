@@ -46,6 +46,29 @@ impl View<'_> {
 }
 
 impl Node {
+    pub(crate) fn attach_editor(&mut self, editor: Option<edit::SharedEditor>) {
+        if let Some(old) = &self.editor {
+            if editor.as_ref().is_some_and(|next| Rc::ptr_eq(old, next)) {
+                return;
+            }
+            if let Some(sample) = &self.layout_sample {
+                let mut old = old.borrow_mut();
+                if old
+                    .placement
+                    .as_ref()
+                    .is_some_and(|p| p.0.ptr_eq(&Rc::downgrade(sample)))
+                {
+                    old.placement = None;
+                }
+            }
+        }
+        if let Some(e) = &editor {
+            let sample = self.layout_sample.get_or_insert_with(Default::default);
+            sample.borrow_mut().text = None;
+            e.borrow_mut().placement = Some(LayoutRef(Rc::downgrade(sample)));
+        }
+        self.editor = editor;
+    }
     pub(super) fn sample_layout(&self) {
         if let Some(sample) = &self.layout_sample {
             sample.replace(LayoutSample {
@@ -250,5 +273,76 @@ impl App {
         let tree = self.tree.borrow();
         tree.nodes.get(id)?;
         Some(tree.child_geometry(id).collect())
+    }
+}
+
+// The samples outlive a refreshed handler on a keyed view. Merely
+// replacing the callback must not create a layout -> publish -> layout loop.
+type Placed = Box<dyn FnMut(&mut Cx, Geometry)>;
+type ChildrenPlaced = Box<dyn FnMut(&mut Cx, &[Rect])>;
+
+#[derive(Default)]
+pub(crate) struct Observations {
+    placed: RefCell<Option<Placed>>,
+    children: RefCell<Option<ChildrenPlaced>>,
+    last: std::cell::Cell<Option<Geometry>>,
+    boxes: RefCell<Option<Vec<Rect>>>,
+}
+
+impl Observations {
+    pub(crate) fn reset(&mut self) {
+        *self.placed.get_mut() = None;
+        *self.children.get_mut() = None;
+    }
+
+    pub(super) fn publish(&self, tree: &Tree, id: NodeId, cx: &mut Cx) -> bool {
+        let mut changed = false;
+        if let Some(f) = self.children.borrow_mut().as_mut() {
+            let current = || tree.child_geometry(id).map(|child| child.geometry.bounds);
+            let mut previous = self.boxes.borrow_mut();
+            if previous
+                .as_ref()
+                .is_none_or(|old| !old.iter().copied().eq(current()))
+            {
+                let boxes = previous.get_or_insert_default();
+                boxes.clear();
+                boxes.extend(current());
+                f(cx, boxes);
+                changed = true;
+            }
+        } else {
+            self.boxes.borrow_mut().take();
+        }
+        if let Some(f) = self.placed.borrow_mut().as_mut() {
+            let geometry = tree.nodes[id].geometry();
+            if self.last.replace(Some(geometry)) != Some(geometry) {
+                f(cx, geometry);
+                changed = true;
+            }
+        } else {
+            self.last.set(None);
+        }
+        changed
+    }
+}
+
+impl View<'_> {
+    fn observe(&mut self, set: impl FnOnce(&mut Observations)) {
+        let mut tree = self.tree.borrow_mut();
+        set(tree.nodes[self.id].observations.get_or_insert_default());
+        tree.changed = true;
+    }
+
+    /// Receive completed placements and changes, including scrolling.
+    /// Replaces the previous handler. A refresh with unchanged geometry
+    /// does not trigger another call.
+    pub fn observe_geometry(&mut self, f: impl FnMut(&mut Cx, Geometry) + 'static) {
+        self.observe(|o| *o.placed.get_mut() = Some(Box::new(f)));
+    }
+
+    /// Receive window-space border boxes for placed children in declaration
+    /// order, after scrolling and transforms. The slice is valid for the call.
+    pub fn observe_children(&mut self, f: impl FnMut(&mut Cx, &[Rect]) + 'static) {
+        self.observe(|o| *o.children.get_mut() = Some(Box::new(f)));
     }
 }

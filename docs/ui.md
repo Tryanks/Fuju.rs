@@ -23,6 +23,11 @@ fn section(ui: &mut Ui) {
 }
 ```
 
+By default each container establishes the local coordinates for
+absolutely positioned children. For example, a child with zero insets
+on all four sides covers its parent's padding box. This also works
+inside a box placed by a custom layout.
+
 Raw `layout` and `layout_with` closures can edit any Taffy field. Give
 each field a single writer when using these closures. A later execution
 of a raw binding applies its edits directly to the style.
@@ -482,6 +487,12 @@ The final pass supplies tight limits. Place each child at most once with `place`
 Placements during trial passes have no effect. Use `is_final` when saving geometry for painting. Leave application state, selection and scrolling alone during all layout passes. Read reactive inputs in `update` and request a new layout with `inv.layout()`. For changes that only affect style, `layout_with(input, |style, value| …)` binds individual Taffy properties.
 
 ## Headless hosts
+
+Use `App::mount` to add content or register services on an existing
+window. The function runs once in the window's root scope and can
+return state handles. Call `app.flush()` before querying bounds.
+To remove the content later, mount a `show`, `switch` or `compose`
+and update its input.
 
 Build `App::new`, install a text system, call `resize` and flush. The default `TestFonts` supplies deterministic metrics for tests. Supply the event loop's wake callback with `set_waker`. Deliver input via `event`, background changes via an inbox and synchronous model changes via `update`. If `next_wake()` returns a nonzero delay, wake the host again after that delay. When `needs_frame()` is true, call `tick()` and then `paint` or `scene`. In deterministic tests, use `advance(duration)` in place of `tick()`. The scene carries drawing commands and can be inspected without a device. See [the window tests](../tests/window.rs).
 

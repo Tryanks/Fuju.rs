@@ -13,7 +13,9 @@ pub(crate) struct LayoutNode {
     pub(super) result: Layout,
     pub(super) cache: taffy::Cache,
     pub(crate) visible: bool,
-    placed_by_parent: bool,
+    // An index is valid only if the parent's current list still points back.
+    // Changing layout methods can discard that list between passes.
+    placement_index: usize,
     pub(crate) placed: Option<Vec<(NodeId, Option<Rect>)>>,
     grid: Option<taffy::DetailedLayoutInfo>,
 }
@@ -191,9 +193,17 @@ impl LayoutChildren<'_> {
             "invalid child origin"
         );
         let child = self.id(index);
-        let flag = &mut self.engine.nodes[child].layout.placed_by_parent;
-        assert!(!*flag, "a custom container placed a child twice");
-        *flag = true;
+        let placed = self.engine.nodes[self.parent]
+            .layout
+            .placed
+            .as_ref()
+            .unwrap();
+        let previous = self.engine.nodes[child].layout.placement_index;
+        assert!(
+            !placed.get(previous).is_some_and(|&(id, _)| id == child),
+            "a custom container placed a child twice"
+        );
+        self.engine.nodes[child].layout.placement_index = placed.len();
         let input = self.input(Limits::tight(rect.size()), RunMode::PerformLayout);
         let output = self
             .engine
@@ -248,13 +258,7 @@ impl Engine<'_> {
         final_pass: bool,
     ) -> LayoutChildren<'_> {
         if final_pass {
-            let mut placed = self.nodes[parent].layout.placed.take().unwrap();
-            for (child, _) in placed.drain(..) {
-                if let Some(n) = self.nodes.get_mut(child) {
-                    n.layout.placed_by_parent = false;
-                }
-            }
-            self.nodes[parent].layout.placed = Some(placed);
+            self.nodes[parent].layout.placed.as_mut().unwrap().clear();
         }
         LayoutChildren {
             engine: Engine {
@@ -276,7 +280,13 @@ impl Engine<'_> {
         let mut boxes = Vec::new();
         for i in (0..children.len()).rev() {
             let child = &children.engine.nodes[children.id(i)];
-            let Some((offset, align)) = child.inline.as_ref().and_then(|c| c.anchor) else {
+            let declared = children.engine.nodes[id]
+                .inline
+                .as_ref()
+                .and_then(|data| data.offsets.get(i).copied())
+                .map(|offset| (offset, InlineAlign::Center));
+            let Some((offset, align)) = child.inline.as_ref().and_then(|c| c.anchor).or(declared)
+            else {
                 continue;
             };
             if !seen.insert(offset) {

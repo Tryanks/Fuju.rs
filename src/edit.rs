@@ -35,6 +35,7 @@ pub struct Editor {
     pub(crate) revision: u64,
     drag: Option<(u8, Range<usize>)>,
     pub(crate) offset: Point,
+    pub(crate) placement: Option<LayoutRef>,
 }
 
 #[derive(Copy, Clone)]
@@ -54,6 +55,12 @@ impl Editor {
             },
             ..Default::default()
         }
+    }
+    /// Last completed placement of the displayed text, including IME marked
+    /// text, field scrolling and parent transforms. Hidden or detached fields
+    /// have no geometry. This lookup does not subscribe to changes.
+    pub fn geometry(&self) -> Option<TextGeometry> {
+        self.placement.as_ref()?.text()
     }
     pub fn text(&self) -> &str {
         &self.current.text

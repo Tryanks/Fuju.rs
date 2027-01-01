@@ -65,14 +65,7 @@ impl App {
             requests,
             WindowHandle::new(&mut rt, requests, fonts.clone()),
         );
-        let parent = tree.borrow().root;
-        build(&mut Ui {
-            rt: &mut rt,
-            scope,
-            tree: tree.clone(),
-            parent,
-        });
-        Self {
+        let mut app = Self {
             rt,
             tree,
             fonts,
@@ -94,8 +87,31 @@ impl App {
             redraw_pending: false,
             clear: Color::WHITE,
             window_focused: true,
-        }
+        };
+        app.mount(build);
+        app
     }
+
+    /// Append content or register services on the existing window root.
+    /// The builder runs once and can return handles. Call [App::flush]
+    /// after the last mount to obtain geometry. For removable regions,
+    /// mount a structural binding and change its input.
+    pub fn mount<T>(&mut self, build: impl FnOnce(&mut Ui) -> T) -> T {
+        let parent = self.tree.borrow().root;
+        let tree = self.tree.clone();
+        self.rt.enter(|rt| {
+            let scope = rt.root();
+            let result = build(&mut Ui {
+                rt,
+                scope,
+                tree: tree.clone(),
+                parent,
+            });
+            tree.borrow_mut().change(parent, true);
+            result
+        })
+    }
+
     pub fn set_text_system(&mut self, fonts: impl TextSystem + 'static) {
         self.fonts = Rc::new(fonts);
         self.widths = Default::default();
@@ -246,6 +262,9 @@ impl App {
             }
             if let Some(signal) = n.child_geometry {
                 changed |= t.publish_children(&mut self.rt, id, signal);
+            }
+            if let Some(watch) = &n.observations {
+                changed |= self.rt.run(n.scope, |cx| watch.publish(&t, id, cx));
             }
         }
         changed
@@ -419,14 +438,19 @@ impl App {
         let Some(editor) = n.editor.as_mut() else {
             return false;
         };
-        if !n.effective_enabled
-            || !editor
-                .borrow_mut()
-                .submit(text, TextSelection::new(selection.start, selection.end))
-        {
+        if !n.effective_enabled {
             return false;
         }
-        self.rt.run(n.scope, |cx| n.publish_edit(cx));
+        let selection = TextSelection::new(selection.start, selection.end);
+        let mut editor = editor.borrow_mut();
+        let changed = editor.is_composing()
+            || editor.text() != text
+            || editor.presented_selection() != selection;
+        if !editor.submit(text, selection) {
+            return false;
+        }
+        drop(editor);
+        self.rt.run(n.scope, |cx| n.publish_edit(cx, changed));
         t.change(id, true);
         drop(t);
         self.flush();

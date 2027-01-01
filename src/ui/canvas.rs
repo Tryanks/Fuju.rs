@@ -195,3 +195,56 @@ impl Canvas<'_> {
         self.vector(Vector::stroke(path, brush, stroke));
     }
 }
+
+impl Canvas<'_> {
+    pub(crate) fn dashed_border(
+        &mut self,
+        rect: Rect,
+        corners: Corners,
+        widths: Edges,
+        color: Color,
+    ) {
+        let stroke = |width| Stroke {
+            dash: vec![3. * width, 2. * width],
+            ..Stroke::new(width)
+        };
+        if rect.is_empty() || color.a == 0 {
+            return;
+        }
+        if widths.uniform() {
+            let w = widths.left.min(rect.width).min(rect.height);
+            if w <= 0. {
+                return;
+            }
+            let h = w * 0.5;
+            let [tl, tr, br, bl] = corners.values().map(|r| (r - h).max(0.));
+            let mut path = Path::new();
+            let inner = Rect::new(rect.x + h, rect.y + h, rect.width - w, rect.height - w);
+            if !inner.is_empty() {
+                path.rounded_rect(inner, Corners::new(tl, tr, br, bl));
+                self.stroke_path(path, color, stroke(w));
+                return;
+            }
+        }
+        // A rule can be a single edge. Start its dash pattern at that
+        // edge, independent of the lengths of the other sides.
+        self.with_rounded_clip(rect, corners, |canvas| {
+            let p = Point::new;
+            let [l, t, r, b] = widths.values();
+            let right = rect.right();
+            let bottom = rect.bottom();
+            for (width, start, end) in [
+                (l, p(rect.x + l * 0.5, rect.y), p(rect.x + l * 0.5, bottom)),
+                (t, p(rect.x, rect.y + t * 0.5), p(right, rect.y + t * 0.5)),
+                (r, p(right - r * 0.5, rect.y), p(right - r * 0.5, bottom)),
+                (b, p(rect.x, bottom - b * 0.5), p(right, bottom - b * 0.5)),
+            ] {
+                if width > 0. {
+                    let mut path = Path::new();
+                    path.move_to(start).line_to(end);
+                    canvas.stroke_path(path, color, stroke(width));
+                }
+            }
+        });
+    }
+}

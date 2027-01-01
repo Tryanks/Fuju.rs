@@ -127,6 +127,17 @@ impl App {
                                     .inverse()
                                     .and_then(|inv| el.cursor(inv.point(self.pointer.position)))
                             })
+                            .or_else(|| {
+                                let links = &n.annotations.as_ref()?.links;
+                                if links.is_empty() {
+                                    return None;
+                                }
+                                let hit = n.text_geometry()?.character_at(self.pointer.position)?;
+                                links
+                                    .iter()
+                                    .any(|r| r.contains(&hit))
+                                    .then_some(Cursor::Pointer)
+                            })
                             .or(n.cursor)
                     })
             })

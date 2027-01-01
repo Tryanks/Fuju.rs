@@ -191,7 +191,15 @@ impl App {
             }
         };
         if close {
-            self.rt.run(n.scope, |cx| popup.open.set(cx, false));
+            if let Some(open) = popup.open {
+                self.rt.run(n.scope, |cx| open.set(cx, false));
+            } else {
+                drop(t);
+                self.send(id, &Event::Dismiss, false);
+                let mut tree = self.tree.borrow_mut();
+                tree.nodes[id].hidden = true;
+                tree.change(id, true);
+            }
         }
         match reason {
             Dismiss::Outside(_) => options.mode == PopupMode::Modal,
@@ -484,6 +492,7 @@ impl App {
                     let event = event.local(Affine::translate(n.padding.x, n.padding.y));
                     let mut editor = editor.borrow_mut();
                     let before = editor.revision;
+                    let selection = (editor.presented_selection(), editor.caret_hit());
                     let mut transfer = None;
                     let consumed =
                         editor.handle_deferred(&event, &n.text_layout, &mut transfer, info.clicks);
@@ -493,8 +502,9 @@ impl App {
                     }
                     if consumed || before != editor.revision {
                         let changed = before != editor.revision;
+                        let moved = selection != (editor.presented_selection(), editor.caret_hit());
                         drop(editor);
-                        n.publish_edit(cx);
+                        n.publish_edit(cx, changed || moved);
                         if changed { inv.layout() } else { inv.paint() }
                     }
                     if consumed {
@@ -702,6 +712,10 @@ impl App {
     }
     fn tab(&mut self, backwards: bool) -> bool {
         let t = self.tree.borrow();
+        let scope = self
+            .path(self.focus)
+            .into_iter()
+            .find(|&id| t.nodes[id].tab_scope);
         let mut order: Vec<_> = t
             .order
             .iter()
@@ -709,6 +723,7 @@ impl App {
             .filter(|&id| {
                 t.nodes[id].focusable
                     && t.nodes[id].tab_index >= 0
+                    && scope.is_none_or(|root| self.path(Some(id)).contains(&root))
                     && t.nodes[id].effective_enabled
                     && self.in_scope(id)
             })
@@ -827,7 +842,7 @@ impl App {
                 let n = &mut t.nodes[id];
                 let editor = n.editor.as_mut().unwrap();
                 editor.borrow_mut().replace("");
-                self.rt.run(n.scope, |cx| n.publish_edit(cx));
+                self.rt.run(n.scope, |cx| n.publish_edit(cx, true));
                 t.change(id, true);
             }
         }
@@ -1097,6 +1112,14 @@ impl App {
 }
 
 impl App {
+    fn scroll_by(&mut self, id: NodeId, delta: Point) {
+        let mut tree = self.tree.borrow_mut();
+        let node = &mut tree.nodes[id];
+        if node.scrollable && node.scroll_by(delta) != Point::ZERO {
+            node.scroll_source = ScrollSource::Program;
+            tree.changed = true;
+        }
+    }
     pub(super) fn has_requests(&self) -> bool {
         let requests = self.tree.borrow().requests;
         self.rt.peek(|rx| requests.with(rx, |q| !q.is_empty()))
@@ -1124,12 +1147,15 @@ impl App {
                     self.reveal(id)
                 }
                 ui::Request::Scroll(id, p) if self.available(id) => self.scroll_to(id, p),
-                ui::Request::ScrollBy(id, p) if self.available(id) => {
-                    let mut tree = self.tree.borrow_mut();
-                    let node = &mut tree.nodes[id];
-                    if node.scrollable && node.scroll_by(p) != Point::ZERO {
-                        node.scroll_source = ScrollSource::Program;
-                        tree.changed = true;
+                ui::Request::ScrollBy(id, p) if self.available(id) => self.scroll_by(id, p),
+                ui::Request::ScrollAt(id, point, delta)
+                    if self.available(id) && self.in_scope(id) =>
+                {
+                    let path = self.path(self.hit_test(point));
+                    if path.contains(&id)
+                        && let Some(scroller) = self.scroll_target(&path, delta, true)
+                    {
+                        self.scroll_by(scroller, delta);
                     }
                 }
                 ui::Request::Edit(id, edit) => {
