@@ -147,8 +147,10 @@ fn main() {
   rows until the user scrolls away.
 - Replacing or moving a key preserves the mounted row. Removing and then
   reinserting the same key creates a new entry, even within a batch.
-- A row that leaves the virtual range loses its local state. Keep durable
-  data in the model. For a hot entry, `rows.or_insert_with(cx, key,
+- A row with keyboard focus stays mounted outside the virtual range. This
+  preserves composition, selection and undo history during a long scroll.
+  A row outside the range is released when it loses focus. Removing its
+  key always releases it. Keep durable data in the model. For a hot entry, `rows.or_insert_with(cx, key,
   |owner| ...)` can create independently tracked fields with
   `owner.state(value)`. These fields live until the entry is removed.
 - For a selection that should follow a replacement, save the key. To refer
@@ -162,6 +164,10 @@ A model that receives full snapshots can use `Keyed::reconcile` with an iterator
 Keep the list view's `target()` to drive it from events. `scroll_to_row` accepts an index and a `ListAlign` value. The list estimates the position, mounts the row and corrects the offset using its measured height. `Nearest` only moves the viewport when needed. `follow_tail(cx, true)` jumps to the end and enables following. Pass false to keep the current place while more rows arrive.
 
 `list_info()` returns a read handle. Its value includes the logical top row and fractional offset, the follow state, the total count and the mounted rows. Each mounted row gives its index, node ID, bounds and visible rectangle. A row in the overscan margin may have an empty visible rectangle. For a saved place in an unchanged order, use `restore_position`. To save across a reorder, store the row key with the offset and resolve its current index with `Keyed::index_of`. A mounted list maintains its own anchor during edits.
+
+Mounted rows are in index order. A focused row outside the range can
+leave a gap in those indices. Use `row(index)` to look up a specific row
+and `visible()` for rows inside the viewport.
 
 A new key creates a new row node, even when the replacement has the same
 size. Prefer stable keys when reconciling data. If a layout effect itself

@@ -90,7 +90,8 @@ The Rust host implements the subset of protocol version 5 described here.
 It serves a single window surface per page. In-tree overlays use that same
 surface. Native fields receive the same transforms and clips as painted text.
 Scrolling a focused field outside its clip keeps the same input and its
-composition until blur or unmount. A virtualized row can still unmount.
+composition until blur or unmount. A virtual list retains a focused row
+while it scrolls out of view. Removing the row still ends the session.
 The page can request fullscreen on the browser host. The browser decides
 whether to accept. Language, insets and color, contrast and motion preferences
 update the window's signals. The bundled client reports preference changes
