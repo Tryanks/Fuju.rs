@@ -107,6 +107,14 @@ the unmodified key follows the user's keyboard layout. Committed text
 arrives separately. Custom hosts can send a `KeyInput` through
 `App::key_input` and deliver `Event::Text` for unconsumed input.
 
+Read a shortcut from configuration with `"Primary+Shift+P".parse::<Shortcut>()`.
+Primary follows the window's editing convention. Concrete modifiers are
+Ctrl, Cmd (Meta), Alt and Shift. Use `Ctrl++` for plus, `Ctrl--` for minus,
+`Space` for the space bar and `Alt+[KeyQ]` to match a physical position.
+For tests, `app.key_input("Ctrl-Enter".parse()?)` dispatches a concrete
+press without typing text. Call `shortcut.press(convention)` to resolve a
+relative shortcut first.
+
 Use `bind_key` to send the same action as a menu item. A handler on
 the focused control has the first chance to consume the press. If the
 key reaches an ancestor with a matching binding, the action follows
