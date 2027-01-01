@@ -31,6 +31,15 @@ impl TextGeometry {
                 .hit_caret(self.transform.inverse()?.point(position)),
         )
     }
+    /// The UTF-8 start of the grapheme under a window-space point.
+    /// A point outside the clip or beyond the last glyph misses.
+    pub fn character_at(&self, point: Point) -> Option<usize> {
+        if !self.visible_at(point) {
+            return None;
+        }
+        self.layout
+            .character_at(self.transform.inverse()?.point(point))
+    }
     pub fn caret(&self, hit: TextHit) -> Rect {
         self.transform.bounds(self.layout.caret_rect(hit))
     }

@@ -1,5 +1,60 @@
 //! Final placement and observation of layout boxes.
 use super::*;
+use std::cell::RefCell;
+use std::rc::Weak;
+
+/// The most recent placement of one particular view. Reading this handle
+/// never subscribes a computation or borrows the window tree. Keep one per
+/// selectable fragment when tracking a selection across many views.
+#[derive(Clone, Debug)]
+pub struct LayoutRef(Weak<RefCell<LayoutSample>>);
+
+#[derive(Debug, Default)]
+pub(crate) struct LayoutSample {
+    geometry: Geometry,
+    text: Option<TextGeometry>,
+}
+
+impl LayoutRef {
+    /// A hidden view remains attached. An unmounted instance never revives.
+    pub fn attached(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+
+    /// None when hidden, not placed yet or removed.
+    pub fn geometry(&self) -> Option<Geometry> {
+        let geometry = self.0.upgrade()?.borrow().geometry;
+        geometry.arranged.then_some(geometry)
+    }
+
+    /// The placed paragraph with the same transform and clip used for drawing.
+    pub fn text(&self) -> Option<TextGeometry> {
+        self.0.upgrade()?.borrow().text.clone()
+    }
+}
+
+impl View<'_> {
+    /// Take a weak, untracked reference to placement. Use [View::geometry]
+    /// instead when a change in layout should schedule an update.
+    pub fn layout_ref(&self) -> LayoutRef {
+        let mut tree = self.tree.borrow_mut();
+        let sample = tree.nodes[self.id]
+            .layout_sample
+            .get_or_insert_with(Default::default);
+        LayoutRef(Rc::downgrade(sample))
+    }
+}
+
+impl Node {
+    pub(super) fn sample_layout(&self) {
+        if let Some(sample) = &self.layout_sample {
+            sample.replace(LayoutSample {
+                geometry: self.geometry(),
+                text: self.text_geometry(),
+            });
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Geometry {

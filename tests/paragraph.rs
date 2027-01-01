@@ -277,3 +277,53 @@ fn scrolling_a_document_replaces_the_painted_lines_but_keeps_all_caret_positions
         old.layout.lines[750].range.start
     );
 }
+
+#[test]
+fn a_document_can_sample_many_text_boxes_without_keeping_removed_rows_alive() {
+    use std::{cell::RefCell, rc::Rc};
+    let rows = Rc::new(RefCell::new(Vec::new()));
+    let mut flags = None;
+    let mut app = App::new(|ui| {
+        let mounted = ui.state(true);
+        let visible = ui.state(true);
+        flags = Some((mounted, visible));
+        ui.show(mounted, {
+            let rows = rows.clone();
+            move |ui| {
+                rows.borrow_mut().push(
+                    ui.text("a漢אב")
+                        .font_size(10.)
+                        .width(28.)
+                        .clip()
+                        .transform(Affine::translate(2.25, 3.25))
+                        .visible(visible)
+                        .layout_ref(),
+                );
+            }
+        });
+    });
+    app.flush();
+    let (mounted, visible) = flags.unwrap();
+    let first = rows.borrow()[0].clone();
+    let g = first.text().unwrap();
+    let at = |x| g.transform.point(Point::new(x, 5.));
+    assert_eq!(g.hit(at(5.)).unwrap().offset, 1);
+    assert_eq!(g.character_at(at(5.)), Some(0));
+    assert_eq!(g.character_at(at(14.)), Some(1));
+    assert_eq!(g.character_at(at(17.)), Some(6));
+    assert_eq!(g.character_at(at(26.)), Some(4));
+    assert_eq!(g.character_at(at(29.)), None);
+    assert_eq!(g.character_at(at(-1.)), None);
+    app.update(|cx| visible.set(cx, false));
+    assert!(first.attached());
+    assert!(first.geometry().is_none() && first.text().is_none());
+    app.update(|cx| mounted.set(cx, false));
+    app.update(|cx| {
+        visible.set(cx, true);
+        mounted.set(cx, true);
+    });
+    assert!(!first.attached() && first.text().is_none());
+    assert_eq!(rows.borrow()[1].geometry().unwrap().bounds.width, 28.);
+    drop(app);
+    assert!(!rows.borrow()[1].attached());
+}

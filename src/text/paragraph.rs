@@ -276,6 +276,26 @@ impl TextLayout {
     pub fn hit(&self, p: Point) -> usize {
         self.hit_caret(p).offset
     }
+    /// Start of the grapheme whose advance contains this point. Unlike a
+    /// caret hit, this rejects padding, space past a line end and ellipses.
+    pub fn character_at(&self, p: Point) -> Option<usize> {
+        let i = self.lines.partition_point(|l| l.top + l.height <= p.y);
+        let line = self.lines.get(i)?;
+        if p.y < line.top {
+            return None;
+        }
+        let i = line.runs.partition_point(|run| run.right() <= p.x);
+        let run = line.runs.get(i)?;
+        if run.range.is_empty() {
+            return None;
+        }
+        let x = p.x - run.left;
+        let pair = run.metrics.carets.windows(2).find(|pair| {
+            let (a, b) = (pair[0].1, pair[1].1);
+            x >= a.min(b) && x < a.max(b)
+        })?;
+        Some(run.range.start + pair[0].0)
+    }
     pub fn hit_caret(&self, p: Point) -> TextHit {
         let i = self.lines.partition_point(|l| l.top + l.height <= p.y);
         self.lines

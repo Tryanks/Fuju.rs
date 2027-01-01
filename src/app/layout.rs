@@ -351,6 +351,7 @@ impl Tree {
         for &id in &self.order {
             if let Some(n) = self.nodes.get_mut(id) {
                 n.layout.visible = false;
+                n.sample_layout();
             }
         }
         self.order.clear();
@@ -533,6 +534,7 @@ impl Tree {
         } else {
             n.clips = inherited;
         }
+        n.sample_layout();
         let after = n.custom.is_some();
         if let Some(placed) = &n.layout.placed {
             for i in 0..placed.len() {

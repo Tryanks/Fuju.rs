@@ -297,6 +297,22 @@ A custom input element implements `Element::text_input`, `caret`, `text_rects` a
 
 Set a field's input purpose, length limit, caret and selection colors using `FieldOptions`. The length limit counts UTF-16 code units. `filter_edit` receives the proposed committed value, including edits from the remote page. Model assignments bypass these checks. A password field displays one bullet per grapheme and suppresses copy and cut. Application state and native browser fields still require the actual value. Keep sensitive input out of logs.
 
+### Sampling a document
+
+Use `view.layout_ref()` to collect a document's mounted fragments in a
+selection controller. A `LayoutRef` is weak and reads the latest placement
+without subscribing to changes. Call `geometry()` for its box and `text()`
+for a paragraph. Both return `None` before placement and when hidden.
+Discard entries for which `attached()` is false. A newly mounted row with
+the same key has a new reference.
+
+For a pointer in window coordinates, `paragraph.character_at(p)` returns
+the starting UTF-8 offset of the grapheme under the pointer. It respects
+clips and leaves the area beyond the text empty. Use `paragraph.hit(p)`
+when dragging the end of a selection. This finds the nearest insertion
+position even past the edge of a line. To reposition a floating handle
+automatically when a fragment moves, observe `view.text_geometry()`.
+
 ### Styled text and selection
 
 `TextOptions` controls alignment, direction, wrapping, line height, the number of lines and ellipsis. `line_clamp(2)` wraps and fits an ellipsis when text needs more than two lines. Pass a vector to `spans` to set fonts, colors, baseline offsets, underlines and strikethroughs. Ranges count UTF-8 bytes. An attribute inside a grapheme starts at the next grapheme. Later overlapping spans override the individual attributes they supply.
