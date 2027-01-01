@@ -245,6 +245,38 @@ Bind a `State<String>` to `text_field`. The editor owns selection and marked tex
 
 Use `multiline` to wrap lines and insert line breaks with Enter. The built-in editor covers selection, clipboard text, grapheme movement and deletion, undo and redo. It stores a bounded history of text snapshots. Long documents with specialized editing or highlighting can use `TextLayout`, `Editor` and an application element. Hit testing uses grapheme carets.
 
+### Keeping a draft when a field goes away
+
+Use `ui.edit_buffer` for a draft that needs to keep its selection and undo
+history across view changes. Mount it with `ui.editor`. The draft belongs
+to the scope where you create it. A virtual list can create one inside
+`Keyed::or_insert_with` using `EntryScope::edit_buffer`.
+
+```rust
+use fuju::prelude::*;
+
+fn notes(ui: &mut Ui, expanded: Read<bool>) {
+    let draft = ui.edit_buffer(Editor::default());
+    ui.show(expanded, move |ui| {
+        ui.editor(draft).multiline().height(100.).name("Notes");
+    });
+    ui.text(draft.select(|e| format!("{} bytes", e.text().len())));
+    ui.text("Undo")
+        .enabled(draft.select(Editor::can_undo))
+        .on_activate(move |cx| draft.update(cx, Editor::undo));
+}
+```
+
+Only one field can present a draft at a time. A single batch may swap
+two conditional fields. Detaching cancels any input method composition
+and releases the field's viewport, filter and input options. Committed
+text and the directed selection stay with the draft. Use `with` to read
+the editor, `select` for bindings and `update` for application edits.
+`Editor::replace` participates in history. `Editor::sync` loads a new
+value and clears history if the text changes. A late callback referring
+to a particular draft can use `try_update` to detect its removal even
+after a new entry has taken the same key.
+
 ### Application fonts
 
 Supply TTF or OTF files to each native window that uses them. Each window

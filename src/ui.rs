@@ -255,7 +255,8 @@ pub(crate) struct Node {
     pub text_geometry: Option<State<Option<TextGeometry>>>,
     pub text_width: f32,
     pub text_revision: Option<Box<TextRevision>>,
-    pub editor: Option<Editor>,
+    pub editor: Option<edit::SharedEditor>,
+    pub edit_buffer: Option<EditBuffer>,
     pub editing: Option<State<Option<TextInputState>>>,
     pub value: Option<State<String>>,
     pub placeholder: String,
@@ -404,6 +405,7 @@ impl Tree {
             text_width: f32::NAN,
             text_revision: None,
             editor: None,
+            edit_buffer: None,
             editing: None,
             value: None,
             placeholder: String::new(),
@@ -615,16 +617,34 @@ impl Ui<'_> {
             .role(Role::Image)
             .prop(image, true, |n, v| n.image = Some(v))
     }
+    /// Attach an editor to an existing draft. Only one view can hold
+    /// the live selection and input-method session at a time.
+    pub fn editor(&mut self, buffer: EditBuffer) -> View<'_> {
+        let mut v = self.field();
+        let editor = buffer.mount(&mut v);
+        let convention = v.tree.borrow().editing_convention;
+        editor.borrow_mut().convention = convention;
+        v.modify(move |n| {
+            n.text = Some(editor.borrow().text().into());
+            n.editor = Some(editor);
+            n.edit_buffer = Some(buffer);
+        })
+    }
+
+    fn field(&mut self) -> View<'_> {
+        self.add().role(Role::TextInput).modify(|n| {
+            n.scrollable = true;
+            n.cursor = Some(Cursor::Text);
+            n.clip = true;
+            n.focusable = true;
+        })
+    }
     pub fn text_field(&mut self, value: State<String>) -> View<'_> {
         let mut editor = Editor::default();
         editor.convention = self.tree.borrow().editing_convention;
-        let mut v = self.add().role(Role::TextInput).modify(|n| {
-            n.editor = Some(editor);
-            n.scrollable = true;
-            n.cursor = Some(Cursor::Text);
+        let mut v = self.field().modify(|n| {
+            n.editor = Some(Rc::new(RefCell::new(editor)));
             n.value = Some(value);
-            n.clip = true;
-            n.focusable = true;
         });
         v.set_text(value);
         v
@@ -762,7 +782,7 @@ impl View<'_> {
             };
             if n.text.as_deref() != Some(&s) {
                 if let Some(editor) = n.editor.as_mut() {
-                    editor.sync(&s)
+                    editor.borrow_mut().sync(&s)
                 }
                 n.text = Some(s.into());
                 tree.change(id, true);
@@ -1056,7 +1076,7 @@ impl View<'_> {
     }
     pub fn field_options(self, options: impl Input<FieldOptions>) -> Self {
         self.property(Property::FieldOptions, options, |n, mut options| {
-            if let Some(e) = &mut n.editor {
+            if let Some(mut e) = n.editor.as_deref().map(RefCell::borrow_mut) {
                 if n.properties.read_only {
                     options.read_only = e.options.read_only;
                 }
@@ -1069,7 +1089,7 @@ impl View<'_> {
     }
     pub fn read_only(self, read_only: impl Input<bool>) -> Self {
         self.property(Property::ReadOnly, read_only, |n, read_only| {
-            if let Some(e) = &mut n.editor {
+            if let Some(mut e) = n.editor.as_deref().map(RefCell::borrow_mut) {
                 e.options.read_only = read_only;
                 if read_only && e.is_composing() {
                     e.apply(&TextEdit::Cancel);
@@ -1081,14 +1101,14 @@ impl View<'_> {
     /// Validate a complete candidate value. Preedit remains private until commit.
     pub fn filter_edit(self, accept: impl Fn(&str) -> bool + 'static) -> Self {
         self.modify(|n| {
-            if let Some(e) = &mut n.editor {
+            if let Some(mut e) = n.editor.as_deref().map(RefCell::borrow_mut) {
                 e.set_filter(accept)
             }
         })
     }
     pub fn multiline(self) -> Self {
         self.wrap().modify(|n| {
-            if let Some(e) = &mut n.editor {
+            if let Some(mut e) = n.editor.as_deref().map(RefCell::borrow_mut) {
                 e.multiline = true
             }
         })

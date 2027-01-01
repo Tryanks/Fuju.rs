@@ -7,7 +7,8 @@ impl Node {
         if self.text_width == width {
             return;
         }
-        let content = if let Some(e) = &self.editor {
+        let editor = self.editor.as_ref().map(|e| e.borrow());
+        let content = if let Some(e) = &editor {
             e.presented()
         } else if let Some(text) = &self.text {
             text.as_ref().into()
@@ -15,13 +16,12 @@ impl Node {
             return;
         };
         let mut options = self.text_options;
-        if let Some(e) = &self.editor {
+        if let Some(e) = &editor {
             options.wrap = e.multiline;
             options.ellipsis = false;
             options.max_lines = usize::MAX;
         }
-        let password = self
-            .editor
+        let password = editor
             .as_ref()
             .is_some_and(|e| e.options.purpose == InputPurpose::Password);
         if password {
@@ -90,7 +90,7 @@ impl Node {
             return;
         };
         let clip = inverse.bounds(self.draw_clip);
-        let y = clip.y - self.padding.y + self.editor.as_ref().map_or(0., |e| e.offset.y);
+        let y = clip.y - self.padding.y + self.editor.as_ref().map_or(0., |e| e.borrow().offset.y);
         let lines = self
             .text_layout
             .line_range(y - revision.margin..y + clip.height + revision.margin);
@@ -160,13 +160,18 @@ impl Node {
         if self.text.is_some() && !native {
             let font = &self.inherited_font;
             let color = self.inherited_color;
-            let p = self.padding - self.editor.as_ref().map_or(Point::ZERO, |e| e.offset);
+            let p = self.padding
+                - self
+                    .editor
+                    .as_ref()
+                    .map_or(Point::ZERO, |e| e.borrow().offset);
             let lines = self
                 .text_revision
                 .as_ref()
                 .map_or(0..self.text_layout.lines.len(), |r| r.painted.clone());
             self.text_layout.paint_background(&mut c, p, lines.clone());
             if let Some(e) = &self.editor {
+                let e = e.borrow();
                 if e.text().is_empty() && !e.is_composing() && !self.placeholder.is_empty() {
                     let y = self
                         .text_layout
@@ -493,6 +498,7 @@ impl Tree {
             }
             n.typeset(fonts, n.content_size.width);
             if let Some(e) = &mut n.editor {
+                let mut e = e.borrow_mut();
                 e.viewport = n.content_size;
                 n.scroll_max = Point::new(
                     (n.text_layout.size.width + 1. - n.content_size.width).max(0.),

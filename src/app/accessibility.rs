@@ -236,6 +236,7 @@ impl App {
                 info.checked = Some(if n.selected { Toggle::On } else { Toggle::Off });
             }
             if let Some(editor) = &n.editor {
+                let editor = editor.borrow();
                 info.read_only |= editor.options.read_only;
                 if editor.options.purpose == InputPurpose::Password {
                     info.value = None;

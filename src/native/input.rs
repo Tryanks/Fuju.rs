@@ -116,6 +116,7 @@ impl InputMirror {
                 return false;
             };
             if let Some(e) = &node.editor {
+                let e = e.borrow();
                 return e.options == state.options
                     && e.multiline == state.multiline
                     && e.presented_selection() == state.selection

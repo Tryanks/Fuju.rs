@@ -2,11 +2,14 @@
 use crate::*;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
+mod buffer;
+pub use buffer::EditBuffer;
+pub(crate) use buffer::SharedEditor;
 mod commands;
 pub use commands::*;
 mod input;
 pub use input::*;
-type Filter = Box<dyn Fn(&str) -> bool>;
+type Filter = std::rc::Rc<dyn Fn(&str) -> bool>;
 
 #[derive(Clone, Default)]
 struct Snapshot {

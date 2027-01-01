@@ -210,6 +210,9 @@ impl App {
             if n.list.is_some() {
                 changed |= t.publish_list(&mut self.rt, id);
             }
+            if let Some(buffer) = n.edit_buffer {
+                changed |= buffer.placed(&mut self.rt, n.scope, id);
+            }
             if let Some(state) = n.editing {
                 let input = n.layout.visible.then(|| n.input_state()).flatten();
                 changed |= self.rt.run(n.scope, |cx| state.set(cx, input));
@@ -373,7 +376,9 @@ impl App {
             return false;
         };
         if !n.effective_enabled
-            || !editor.submit(text, TextSelection::new(selection.start, selection.end))
+            || !editor
+                .borrow_mut()
+                .submit(text, TextSelection::new(selection.start, selection.end))
         {
             return false;
         }
@@ -390,6 +395,7 @@ impl App {
         let t = self.tree.borrow();
         let n = t.nodes.get(self.focus?)?;
         let r = if let Some(e) = &n.editor {
+            let e = e.borrow();
             if e.options.read_only {
                 return None;
             }
@@ -421,7 +427,7 @@ impl Tree {
 
 impl Node {
     fn field(&self, reports_paste: bool) -> Option<Field> {
-        let e = self.editor.as_ref()?;
+        let e = self.editor.as_ref()?.borrow();
         Some(Field {
             reports_paste,
             disabled: !self.effective_enabled,

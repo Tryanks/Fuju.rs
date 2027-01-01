@@ -480,6 +480,7 @@ impl App {
                         return false;
                     }
                     let event = event.local(Affine::translate(n.padding.x, n.padding.y));
+                    let mut editor = editor.borrow_mut();
                     let before = editor.revision;
                     let mut transfer = None;
                     let consumed =
@@ -490,6 +491,7 @@ impl App {
                     }
                     if consumed || before != editor.revision {
                         let changed = before != editor.revision;
+                        drop(editor);
                         n.publish_edit(cx);
                         if changed { inv.layout() } else { inv.paint() }
                     }
@@ -765,13 +767,19 @@ impl App {
             // stopped at the editor and structural updates are still queued.
             let text = {
                 let t = self.tree.borrow();
-                t.nodes[id].editor.as_ref().unwrap().selected().to_owned()
+                t.nodes[id]
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .borrow()
+                    .selected()
+                    .to_owned()
             };
             if write(text) && matches!(op, edit::Transfer::Cut) {
                 let mut t = self.tree.borrow_mut();
                 let n = &mut t.nodes[id];
                 let editor = n.editor.as_mut().unwrap();
-                editor.replace("");
+                editor.borrow_mut().replace("");
                 self.rt.run(n.scope, |cx| n.publish_edit(cx));
                 t.change(id, true);
             }
