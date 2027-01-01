@@ -384,21 +384,20 @@ impl Tree {
         for i in 0..self.overlays.len() {
             let id = self.overlays[i];
             let node = &self.nodes[id];
-            if self.layout_parent(id).is_some_and(|n| !n.layout.visible) {
+            let parent = self.layout_parent(id);
+            if parent.is_some_and(|n| !n.layout.visible) {
                 continue;
             }
+            let anchor =
+                |n: &Node| (n.layout.visible && !n.viewport.is_empty()).then_some(n.bounds);
             let l = node.layout.result;
             let popup = node.overlay.unwrap();
-            let Some(p) =
-                popup
-                    .options
-                    .position(size, Size::new(l.size.width, l.size.height), |id| {
-                        self.nodes
-                            .get(id)
-                            .filter(|n| n.layout.visible && !n.viewport.is_empty())
-                            .map(|n| n.bounds)
-                    })
-            else {
+            let Some(p) = popup.options.position_in(
+                size,
+                Size::new(l.size.width, l.size.height),
+                parent.and_then(anchor),
+                |id| self.nodes.get(id).and_then(anchor),
+            ) else {
                 continue;
             };
             let x = p.x - l.location.x;

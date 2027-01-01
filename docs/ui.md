@@ -237,6 +237,13 @@ above a soft keyboard and clear of safe-area insets. The default work area
 is the whole window. Hosts drawing their own floating surfaces can use
 `PopupOptions::position` for the same placement calculation.
 
+Use `Placement::Parent(Side::Bottom)` to declare a popover inside its
+trigger, before the trigger's builder has returned an ID. The anchor is
+the nearest enclosing layout box. Structural helpers such as `show` do
+not change it. The popover follows scrolling and transforms, and hides
+when the anchor leaves the viewport. In a custom host,
+`PopupOptions::position_in` accepts its full bounds when visible and `None` when hidden.
+
 A `NonModal` popup stays in its enclosing focus scope. An outside press can both dismiss it and activate the target. A `Passive` popup lets input through, including when it contains a focusable element. The top interactive popup in the active scope handles dismissal. An ordinary surface, such as a row being renamed in place, can also register `on_pointer_down_outside`. Return true to consume that press.
 
 ## Text
@@ -550,6 +557,10 @@ distinguish a collapsed branch from a leaf. A virtual list reports each
 mounted row's one-based position and the full item count. A node whose
 accessibility metadata sets `hidden` omits its entire subtree from the
 semantic tree. Keep interactive content outside such subtrees.
+
+Use `Role::Main` for the primary document and `Role::Complementary` for
+supporting content such as an inspector beside it. Give each sidebar a
+distinct name.
 
 The native host maps this information to AccessKit. The browser host
 maintains an ARIA mirror, including native range inputs for leaf sliders.
