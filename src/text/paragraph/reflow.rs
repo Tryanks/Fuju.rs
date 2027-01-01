@@ -9,6 +9,8 @@ pub(crate) struct Revision {
     width: f32,
     options: TextOptions,
     history: Option<Box<History>>,
+    pub painted: Range<usize>,
+    pub margin: f32,
 }
 
 // Very long wrapped paragraphs can have thousands of unchanged lines.
@@ -53,6 +55,8 @@ impl Revision {
             width,
             options,
             history: None,
+            painted: 0..0,
+            margin: 0.,
         }
     }
     pub fn typeset(
@@ -92,6 +96,11 @@ impl Revision {
             ));
         }
         if layout.lines.len() > 1 {
+            self.painted = 0..layout.lines.len();
+            self.margin = spans.iter().fold(2. * font.size, |margin, span| {
+                let size = span.style.font.as_ref().unwrap_or(font).size;
+                margin.max(2. * size + span.style.rise.unwrap_or_default().abs())
+            });
             self.history = measure.map(|m| {
                 // Drop stale measurements without periodically throwing away
                 // the whole stable prefix when the budget fills.

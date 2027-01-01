@@ -288,7 +288,10 @@ For streaming text, bind the complete value. A multiline view keeps measured
 paragraphs on either side of an edit when the width, fonts and styles allow
 it. A change within a paragraph can affect all its wraps. For a growing log,
 put independently changing entries in a virtual list so offscreen entries
-need no text layout.
+need no text layout. Long text views submit only the lines around the
+viewport. A custom element can use `TextLayout::line_range` and
+`paint_lines` with a margin for glyphs that stick out beyond their line.
+Full geometry remains available for selection and hit testing.
 
 `TextLayout::styled` accepts the same options and spans for a custom element. Each line has visual runs with logical byte ranges. The platform shapes each styled directional run separately. A font or style boundary can therefore change ligatures or contextual forms. Use `layout.paint` when drawing text with the same geometry you measured. A logical selection can cover several disjoint rectangles on one line.
 

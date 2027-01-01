@@ -66,6 +66,30 @@ impl Node {
         self.typeset(fonts, limits.max.width);
         self.text_layout.size
     }
+    pub(super) fn prepare_text_paint(&mut self) {
+        let Some(revision) = self.text_revision.as_mut() else {
+            return;
+        };
+        let count = self.text_layout.lines.len();
+        if count <= 32 {
+            return;
+        }
+        let Some(inverse) = self.world.inverse() else {
+            return;
+        };
+        let clip = inverse.bounds(self.draw_clip);
+        let y = clip.y - self.padding.y + self.editor.as_ref().map_or(0., |e| e.offset.y);
+        let lines = self
+            .text_layout
+            .line_range(y - revision.margin..y + clip.height + revision.margin);
+        // Record small groups of lines. Fractional movement within the group
+        // replays its drawing with the current transform and clip.
+        let band = lines.start / 16 * 16..lines.end.next_multiple_of(16).min(count);
+        if revision.painted != band {
+            self.redraw = true;
+            revision.painted = band;
+        }
+    }
     pub(super) fn rebuild(&mut self, fonts: &dyn TextSystem, focused: bool, native: bool) {
         self.redraw = false;
         self.cache.clear();
@@ -125,7 +149,11 @@ impl Node {
             let font = &self.inherited_font;
             let color = self.inherited_color;
             let p = self.padding - self.editor.as_ref().map_or(Point::ZERO, |e| e.offset);
-            self.text_layout.paint_background(&mut c, p);
+            let lines = self
+                .text_revision
+                .as_ref()
+                .map_or(0..self.text_layout.lines.len(), |r| r.painted.clone());
+            self.text_layout.paint_background(&mut c, p, lines.clone());
             if let Some(e) = &self.editor {
                 if e.text().is_empty() && !e.is_composing() && !self.placeholder.is_empty() {
                     let y = self
@@ -144,7 +172,7 @@ impl Node {
                     );
                 }
                 if let Some(marked) = e.marked_range() {
-                    for r in self.text_layout.selection(marked) {
+                    for r in self.text_layout.selection_in(marked, lines.clone()) {
                         c.fill(
                             Rect::new(r.x, r.bottom() - 1., r.width, 1.).offset(p),
                             color,
@@ -152,7 +180,7 @@ impl Node {
                         );
                     }
                 } else {
-                    for r in self.text_layout.selection(e.selection()) {
+                    for r in self.text_layout.selection_in(e.selection(), lines.clone()) {
                         c.fill(
                             r.offset(p),
                             if focused {
@@ -175,7 +203,7 @@ impl Node {
                     );
                 }
             }
-            self.text_layout.paint_text(&mut c, p, color);
+            self.text_layout.paint_text(&mut c, p, color, lines);
         }
         if let Some(el) = &self.custom {
             el.paint(&mut c)

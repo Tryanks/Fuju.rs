@@ -319,8 +319,16 @@ impl TextLayout {
         })
     }
     pub fn selection(&self, range: Range<usize>) -> impl Iterator<Item = Rect> + '_ {
-        let first = self.lines.partition_point(|l| l.range.end <= range.start);
-        self.lines[first..]
+        self.selection_in(range, 0..self.lines.len())
+    }
+    pub(crate) fn selection_in(
+        &self,
+        range: Range<usize>,
+        lines: Range<usize>,
+    ) -> impl Iterator<Item = Rect> + '_ {
+        let lines = &self.lines[lines];
+        let first = lines.partition_point(|l| l.range.end <= range.start);
+        lines[first..]
             .iter()
             .take_while(move |l| l.range.start < range.end)
             .flat_map(move |l| l.selected(&range))
@@ -328,11 +336,36 @@ impl TextLayout {
 
     /// Paint the measured runs, with their decorations and backgrounds.
     pub fn paint(&self, canvas: &mut Canvas<'_>, origin: Point, color: Color) {
-        self.paint_background(canvas, origin);
-        self.paint_text(canvas, origin, color);
+        self.paint_lines(canvas, origin, color, 0..self.lines.len());
     }
-    pub(crate) fn paint_background(&self, canvas: &mut Canvas<'_>, origin: Point) {
-        for line in &self.lines {
+    /// Indices of line boxes intersecting this vertical interval in paragraph
+    /// coordinates. Add a margin for ink that extends beyond the line box.
+    pub fn line_range(&self, y: Range<f32>) -> Range<usize> {
+        let first = self.lines.partition_point(|l| l.top + l.height <= y.start);
+        if y.is_empty() {
+            return first..first;
+        }
+        let end = self.lines.partition_point(|l| l.top < y.end);
+        first..end.max(first)
+    }
+    /// Paint a range of lines without moving the paragraph origin.
+    pub fn paint_lines(
+        &self,
+        canvas: &mut Canvas<'_>,
+        origin: Point,
+        color: Color,
+        lines: Range<usize>,
+    ) {
+        self.paint_background(canvas, origin, lines.clone());
+        self.paint_text(canvas, origin, color, lines);
+    }
+    pub(crate) fn paint_background(
+        &self,
+        canvas: &mut Canvas<'_>,
+        origin: Point,
+        lines: Range<usize>,
+    ) {
+        for line in &self.lines[lines] {
             for run in &line.runs {
                 if let Some(bg) = run.style.background {
                     canvas.fill(
@@ -345,8 +378,14 @@ impl TextLayout {
             }
         }
     }
-    pub(crate) fn paint_text(&self, canvas: &mut Canvas<'_>, origin: Point, color: Color) {
-        for line in &self.lines {
+    pub(crate) fn paint_text(
+        &self,
+        canvas: &mut Canvas<'_>,
+        origin: Point,
+        color: Color,
+        lines: Range<usize>,
+    ) {
+        for line in &self.lines[lines] {
             for run in &line.runs {
                 if run.text.is_empty() {
                     continue;

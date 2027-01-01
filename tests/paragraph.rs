@@ -236,3 +236,44 @@ fn appending_to_a_long_wrapped_run_measures_only_short_changed_fragments() {
     let layout = app.text_geometry(app.find("body").unwrap()).unwrap().layout;
     assert!(layout.lines.last().unwrap().text.ends_with("done"));
 }
+
+#[test]
+fn scrolling_a_document_replaces_the_painted_lines_but_keeps_all_caret_positions() {
+    let mut app = App::new(|ui| {
+        ui.scroll(|ui| {
+            let text = (0..1000).map(|i| format!("L{i}\n")).collect::<String>();
+            ui.text(text)
+                .line_height(20.)
+                .width(120.)
+                .test_id("document");
+        })
+        .test_id("view")
+        .size(120., 100.);
+    });
+    let id = app.find("document").unwrap();
+    let viewport = app.find("view").unwrap();
+    let runs = |app: &mut App| {
+        app.scene()
+            .items
+            .into_iter()
+            .filter_map(|d| match d.paint {
+                Paint::Text { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = runs(&mut app);
+    assert!(first.len() < 64);
+    assert_eq!(&*first[0], "L0");
+    let old = app.text_geometry(id).unwrap();
+    assert_eq!(old.layout.lines.len(), 1001);
+    app.scroll_to(viewport, Point::new(0., 15_000.5));
+    let middle = runs(&mut app);
+    assert!(middle.len() < 64 && middle.iter().any(|s| &**s == "L750"));
+    let current = app.text_geometry(id).unwrap();
+    assert!(std::rc::Rc::ptr_eq(&current.layout, &old.layout));
+    assert_eq!(
+        current.hit(Point::new(0., 0.)).unwrap().offset,
+        old.layout.lines[750].range.start
+    );
+}

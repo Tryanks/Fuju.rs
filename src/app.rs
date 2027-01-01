@@ -277,6 +277,9 @@ impl App {
             });
             let n = &mut tree.nodes[id];
             let native = fields && n.editor.is_some() && active;
+            if !native && !after {
+                n.prepare_text_paint();
+            }
             if n.redraw || n.painted_as_field != native {
                 n.rebuild(
                     self.fonts.as_ref(),
