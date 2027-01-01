@@ -1,5 +1,8 @@
 //! The native window and its accessibility preferences can change independently.
 use super::*;
+use std::time::Duration;
+
+pub(super) const CARET_INTERVAL: Duration = Duration::from_millis(500);
 
 #[cfg(target_os = "android")]
 mod android;

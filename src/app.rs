@@ -16,6 +16,7 @@ pub use geometry::*;
 mod gestures;
 pub(crate) use drag::DragSource;
 pub use drag::{DragData, DragPhase};
+mod caret;
 mod input;
 mod layout;
 mod route;
@@ -48,6 +49,7 @@ pub struct App {
     placements: Vec<NodeId>,
     clear: Color,
     window_focused: bool,
+    blink: caret::Blink,
 }
 impl App {
     /// A deterministic application with fixed test metrics.
@@ -88,6 +90,7 @@ impl App {
             placements: Vec::new(),
             clear: Color::WHITE,
             window_focused: true,
+            blink: Default::default(),
         };
         app.mount(build);
         app
@@ -220,6 +223,11 @@ impl App {
         if self.rt.is_failed() {
             return;
         }
+        self.settle_inner(receive);
+        self.sync_caret(false);
+    }
+
+    fn settle_inner(&mut self, receive: bool) {
         enum Phase {
             Idle,
             LaidOut,
@@ -406,6 +414,7 @@ impl App {
                     self.fonts.as_ref(),
                     &mut self.widths,
                     self.window_focused && self.focus == Some(id),
+                    !self.blink.dimmed,
                     native,
                 );
                 n.painted_as_field = native;

@@ -459,7 +459,7 @@ impl Tree {
         }
         id
     }
-    fn repaint(&mut self, id: NodeId) {
+    pub(crate) fn repaint(&mut self, id: NodeId) {
         self.nodes[id].redraw = true;
         self.redraw_pending = true;
     }

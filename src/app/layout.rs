@@ -119,6 +119,7 @@ impl Node {
         fonts: &dyn TextSystem,
         widths: &mut crate::text::CanvasWidths,
         focused: bool,
+        caret_visible: bool,
         native: bool,
     ) {
         self.redraw = false;
@@ -244,7 +245,7 @@ impl Node {
                         );
                     }
                 }
-                if focused && !e.options.read_only {
+                if focused && caret_visible && !e.options.read_only {
                     c.fill(
                         self.text_layout.caret_rect(e.caret_hit()).offset(p),
                         e.options.caret_color.unwrap_or(color),

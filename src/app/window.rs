@@ -376,6 +376,9 @@ impl App {
         self.publish_info(next);
         if next.focused != old.focused {
             self.event(Event::WindowFocus(next.focused));
+        } else if next.occluded != old.occluded || next.suspended != old.suspended {
+            // A hidden window may not get a further draw to retire its timer.
+            self.sync_caret(false);
         }
     }
     pub(super) fn publish_info(&mut self, next: WindowInfo) {

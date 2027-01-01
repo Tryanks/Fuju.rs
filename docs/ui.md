@@ -344,6 +344,19 @@ Bind a `State<String>` to `text_field`. The editor owns selection and marked tex
 
 Use `multiline` to wrap lines and insert line breaks with Enter. The built-in editor covers selection, clipboard text, grapheme movement and deletion, undo and redo. Long documents with specialized editing or highlighting can use `TextLayout`, `Editor` and an application element. Hit testing uses grapheme carets.
 
+A native window blinks the caret in a focused editable field. Windows and the
+GNOME settings portal supply the interval and the on/off setting. The fallback
+is 500 ms between changes. Call `spec.app.set_caret_blink(None)` on a
+`WindowSpec` for a steady caret, or pass `Some(duration)` to override the
+interval. Typing and moving the caret restart the visible phase. A selection
+or composition keeps it steady. Leaving the viewport, losing window focus,
+occlusion and suspension stop the timer. The IME always gets the same geometry.
+
+`App::new` and `App::with_text_system` start with a steady caret so a headless
+test controls its own clock. Remote pages keep blinking local to browser
+inputs. Server-painted fields stay steady to avoid sending idle frames.
+Custom elements draw their own caret.
+
 Undo keeps the changed UTF-8 ranges and both directed selections. Continuous
 typing groups a word with its trailing spaces. Backspace and forward delete
 each group in their own direction. Moving the caret, leaving the field,
