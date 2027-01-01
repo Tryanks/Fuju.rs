@@ -1145,7 +1145,7 @@ pub use list_control::{ListAlign, ListInfo, ListPosition, ListRow};
 
 mod popup;
 use popup::Overlay;
-pub use popup::{Placement, PopupAlign, PopupMode, PopupOptions};
+pub use popup::{Placement, PopupAlign, PopupMode, PopupOptions, Side};
 
 mod shortcuts;
 pub(crate) use shortcuts::NavigateBack;

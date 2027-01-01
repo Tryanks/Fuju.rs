@@ -389,7 +389,7 @@ impl Tree {
                 id,
                 fonts,
                 Affine::translate(x, y),
-                ChildPlacement::from(Rect::from(size)),
+                ChildPlacement::from(popup.options.area(size)),
                 1.,
                 true,
             )

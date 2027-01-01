@@ -220,6 +220,15 @@ A popup owns an independent focus scope. Call `ui.popup(open, Some(anchor), buil
 
 Use `popup_with` for finer control. `PopupOptions` can be a constant or a binding. Use `Placement::At` for a window-space point, or choose a side of a node, an alignment, a gap and a margin. A popup follows the anchor as it moves and stays hidden when that anchor has no visible area. A modal can supply a backdrop and refuse dismissal by Escape or an outside press. Enable `dismiss_on_blur` for a menu that should disappear when its window loses focus.
 
+For an anchor inside a custom element, use
+`Placement::Relative { bounds: Some(rect), side: Side::Top }`. Supply a
+window-space rectangle from the selection or caret. Binding the bounds
+to `None` hides the popup without dropping its scope. In the same binding,
+set `work_area` to `Some(info.get(rx).visual_viewport())` to keep the popup
+above a soft keyboard and clear of safe-area insets. The default work area
+is the whole window. Hosts drawing their own floating surfaces can use
+`PopupOptions::position` for the same placement calculation.
+
 A `NonModal` popup stays in its enclosing focus scope. An outside press can both dismiss it and activate the target. A `Passive` popup lets input through, including when it contains a focusable element. The top interactive popup in the active scope handles dismissal. An ordinary surface, such as a row being renamed in place, can also register `on_pointer_down_outside`. Return true to consume that press.
 
 ## Text
