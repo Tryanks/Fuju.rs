@@ -211,3 +211,76 @@ fn window_input_signals_separate_pointer_motion_from_changes_of_modality() {
     app.event(Event::WindowFocus(false));
     assert_eq!(status(&app).modifiers, Modifiers::default());
 }
+
+#[test]
+fn middle_pan_stays_in_the_pressed_viewport_and_stops_when_the_owner_leaves() {
+    let mut mounted = None;
+    let mut app = App::new(|ui| {
+        let open = ui.state(true);
+        mounted = Some(open);
+        ui.scroll(|ui| {
+            ui.show(open, |ui| {
+                ui.scroll(|ui| {
+                    let field = ui.state(String::new());
+                    ui.text_field(field).size(70., 24.);
+                    ui.column(|_| {}).height(300.);
+                })
+                .middle_scroll(true)
+                .on_event(|_, ev| {
+                    if let Event::Scrolled { source, .. } = ev {
+                        assert_eq!(*source, ScrollSource::MiddleButton);
+                    }
+                    false
+                })
+                .height(100.)
+                .layout(|s| s.flex_shrink = 0.)
+                .test_id("inner");
+            });
+            ui.column(|_| {}).height(600.);
+        })
+        .height(250.)
+        .middle_scroll(true)
+        .test_id("outer");
+    });
+    let inner = app.find("inner").unwrap();
+    let outer = app.find("outer").unwrap();
+    let pan = app.window().middle_scroll();
+    let origin = |app: &App| app.peek(|rx| pan.get(rx));
+    let down = |y| Event::PointerDown {
+        button: Button::Middle,
+        position: Point::new(10., y),
+        modifiers: Modifiers::default(),
+    };
+    app.event(down(5.));
+    assert_eq!(origin(&app), None);
+    assert!(app.event(down(60.)));
+    let marker = origin(&app).unwrap();
+    assert_eq!(marker.target, inner);
+    assert!(marker.vertical && !marker.horizontal);
+    let frame = Duration::from_millis(16);
+    app.event(Event::PointerMove(Point::new(190., 61.)));
+    app.advance(frame);
+    assert_eq!(app.scroll_offset(inner), Some(Point::ZERO));
+    let position = Point::new(14., 206.);
+    app.event(Event::PointerMove(position));
+    app.advance(frame);
+    let first = app.scroll_offset(inner).unwrap().y;
+    assert!(first > 0.);
+    app.advance(frame);
+    let second = app.scroll_offset(inner).unwrap().y;
+    assert!(second > first);
+    app.event(Event::PointerUp {
+        position,
+        button: Button::Middle,
+        modifiers: Modifiers::default(),
+    });
+    app.advance(frame);
+    assert_eq!(origin(&app), None);
+    assert_eq!(app.scroll_offset(inner).unwrap().y, second);
+    assert!(app.event(down(60.)));
+    app.event(Event::PointerMove(position));
+    app.update(|cx| mounted.unwrap().set(cx, false));
+    assert_eq!(origin(&app), None);
+    app.advance(frame);
+    assert_eq!(app.scroll_offset(outer), Some(Point::ZERO));
+}

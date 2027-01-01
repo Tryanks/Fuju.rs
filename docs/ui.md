@@ -367,6 +367,14 @@ A primary touch starts a press. Movement past the touch slop (eight logical pixe
 
 `scroll`, `scroll_x` and `scroll_both` choose the axes. For a fixed inner viewport inside a flex scroller, set `layout(|s| s.flex_shrink = 0.)` to keep the parent from shrinking that viewport. A trackpad gesture with reported phases stays with the same viewport, while a new scroll at the edge can reach an outer viewport. Control or Meta with the wheel is left to the application's zoom handler. Use `Event::Scrolled` to observe actual changes and `ScrollSource::is_user` to distinguish user input from focus, layout and programmatic scrolling.
 
+A viewport can opt into middle-button scrolling with `.middle_scroll(true)`.
+Hold the button and move away from the press to scroll. The innermost
+participating viewport with overflow keeps the gesture, even at its edge.
+An editor or a handler that consumes the press takes priority. Release the
+button or press Escape to stop. To draw a marker, read
+`ui.window().middle_scroll()` and place a non-interactive overlay at the
+reported window position. Movement reports `ScrollSource::MiddleButton`.
+
 The native host writes selected text before it removes a cut selection. If the system refuses the write, the selection and the undo history remain unchanged. Desktop hosts keep the clipboard connection open across events. On Linux the Wayland data control protocol requires compositor support. X11 is the fallback. Mobile clipboard shortcuts use UIPasteboard or Android ClipboardManager. The host has no built-in mobile touch editing menu.
 
 Custom hosts can use `event_with_clipboard` with a writer returning a success flag. The plain `event` method accepts copied text into the application's local buffer. Retrieve it with `take_clipboard`.

@@ -161,7 +161,7 @@ impl App {
         if blur {
             self.focus_inner(None)
         }
-        cancel || leave || blur
+        self.refresh_middle() || cancel || leave || blur
     }
     fn top_popup(&self) -> Option<NodeId> {
         let t = self.tree.borrow();
@@ -788,6 +788,36 @@ impl App {
             }
             return true;
         }
+        if let Some(pan) = self.pointer.middle {
+            match &event {
+                Event::PointerMove(_) => {
+                    self.move_middle(pan);
+                    return true;
+                }
+                Event::PointerUp {
+                    button: Button::Middle,
+                    ..
+                } => {
+                    self.end_middle();
+                    self.set_hover(
+                        self.hit_test(self.pointer_position())
+                            .filter(|&id| self.in_scope(id) && self.available(id)),
+                    );
+                    return true;
+                }
+                Event::Key {
+                    key, down: true, ..
+                } if key == "Escape" => {
+                    self.end_middle();
+                    return true;
+                }
+                Event::PointerLeave
+                | Event::PointerCancel
+                | Event::Scroll { .. }
+                | Event::WindowFocus(false) => self.end_middle(),
+                _ => (),
+            }
+        }
         let root = self.tree.borrow().root;
         let target = match &event {
             Event::PointerDown { position, .. }
@@ -891,6 +921,11 @@ impl App {
                 self.route(&path, &event)
             }
             Event::Pinch { center, phase, .. } => self.route_pinch(*phase, *center, &event),
+            Event::PointerDown {
+                button: Button::Middle,
+                position,
+                ..
+            } => self.route(&path, &event) || self.start_middle(&path, *position),
             Event::PointerDown {
                 button: Button::Primary,
                 ..
@@ -1039,7 +1074,9 @@ impl App {
                     self.apply_edit_inner(id, edit);
                 }
                 ui::Request::Hold(id) => self.hold(id),
-                ui::Request::Fling(id, serial, delta) => self.inertia(id, serial, delta),
+                ui::Request::ScrollMotion(id, serial, delta) => {
+                    self.apply_motion(id, serial, delta)
+                }
                 ui::Request::FocusAction(action) => {
                     self.action_inner(self.action_target(), action.as_ref());
                 }
