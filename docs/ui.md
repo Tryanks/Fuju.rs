@@ -32,6 +32,14 @@ Raw `layout` and `layout_with` closures can edit any Taffy field. Give
 each field a single writer when using these closures. A later execution
 of a raw binding applies its edits directly to the style.
 
+Plain containers and `Presentation::default()` keep their natural size in
+a flex layout (`flex_shrink = 0`). A minimum height of zero alone does
+not make a panel compress. In a form with a fixed footer and a shrinking
+body, use `grow()` on the body or allow it to shrink with
+`.layout(|s| s.flex_shrink = 1.)`. For nested columns, let each flexible
+parent shrink as well. Put the scroll view inside that bounded space.
+This keeps the footer reachable as the keyboard opens.
+
 For conditional structure, `show` mounts a branch while a boolean input is true. `switch` keeps the current branch until its key changes. For example, a side panel can switch on an optional document ID. A new ID disposes the previous branch and its resources before building the next one.
 
 Use `row`, `column`, `grid` and `stack` for layout. A row arranges children horizontally. A stack overlays direct children in the first grid cell. Use `grow` to take free space, `fill` for the full parent size and `wrap` for wrapping text. A scrolling region needs a bounded height. Use `height` for a fixed viewport or `grow` inside a bounded column. Access the underlying Taffy style with `View::layout`. Layout rounding is disabled. Coordinates, offsets, font sizes and padding are logical pixels.

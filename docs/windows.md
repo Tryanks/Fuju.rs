@@ -42,7 +42,13 @@ A field follows its caret inside the editor and in enclosing scroll views.
 When the visual viewport shrinks, Fuju keeps a previously visible caret in
 view. If the user has scrolled away, the next edit brings it back. Give the
 scroll view room to move the last line above the keyboard by applying the
-larger of the safe-area and keyboard insets to its parent.
+larger of the safe-area and keyboard insets to its parent. If those insets
+animate, Fuju can retry on subsequent layout passes as scroll space becomes
+available. With a software keyboard present, enclosing scroll views keep a
+short field in view and allow up to a line of context around the caret.
+The caret takes priority when space runs out. Waiting for space schedules
+no frames. Scrolling the container explicitly or moving focus cancels
+the pending adjustment.
 
 The native host follows system language and appearance. Apple platforms
 and Windows send accessibility setting changes. Linux subscribes to
