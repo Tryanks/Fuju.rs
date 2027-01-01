@@ -163,6 +163,13 @@ Keep the list view's `target()` to drive it from events. `scroll_to_row` accepts
 
 `list_info()` returns a read handle. Its value includes the logical top row and fractional offset, the follow state, the total count and the mounted rows. Each mounted row gives its index, node ID, bounds and visible rectangle. A row in the overscan margin may have an empty visible rectangle. For a saved place in an unchanged order, use `restore_position`. To save across a reorder, store the row key with the offset and resolve its current index with `Keyed::index_of`. A mounted list maintains its own anchor during edits.
 
+A new key creates a new row node, even when the replacement has the same
+size. Prefer stable keys when reconciling data. If a layout effect itself
+can replace rows, comparing entire snapshots can cause a feedback loop.
+Use `previous.same_layout(&current)` to check the scroll state and row
+rectangles independently of node identity. Save the latest snapshot before
+using its row IDs for focus or hit testing.
+
 `ListInfo::offset` and `max_offset` use double precision. The list subtracts the scroll distance before converting mounted positions to local `f32` coordinates. This keeps short wheel movements and fractional row gaps intact even in a long document. Use `scroll_by` for relative movement and `scroll_to_row` or `restore_position` for distant jumps. The generic window geometry and absolute `scroll_to` use `f32` and can lose precision at large offsets.
 
 For scrollbars and location markers, take a `ListMetrics` handle with
