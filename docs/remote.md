@@ -104,6 +104,16 @@ native field editing. The host ignores an obsolete capture after focus
 or enabled bindings change. Use the bundled scripts together with the
 server. An unmodified version 5 client does not know these extensions.
 
+The first accessibility message contains the whole tree (34). A client
+that sets bit 24 of the Hello flags also accepts updates (130). Each
+update carries the same field-focus acknowledgement as a full tree.
+Nodes keep their generation as part of their ID. A change can replace
+attributes, change the order of children, remove a node or set its bounds.
+When every sibling moves by the same exact offset, one translation moves
+the group. The page applies geometry changes without replacing focused
+elements. A resize, a title change or a refused frame sends a new full
+tree. Clients that omit the flag continue to receive complete trees.
+
 The transport test uses a loopback socket. Run the remote tests with
 `cargo test --no-default-features --features remote-web --lib remote::`.
 

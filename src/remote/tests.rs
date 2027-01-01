@@ -559,3 +559,78 @@ fn a_focused_field_remains_attached_and_clipped_when_scrolled_out_during_composi
     page.present();
     assert_eq!(page.dom.fields.id(edit), None);
 }
+
+#[test]
+fn the_accessibility_mirror_moves_in_place_only_after_client_opt_in() {
+    fn tree(page: &mut Session) -> (u8, serde_json::Value) {
+        page.present();
+        let m = page
+            .take_messages()
+            .into_iter()
+            .find(|m| matches!(m[0], 34 | 130))
+            .unwrap();
+        let units = m[13..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect::<Vec<_>>();
+        (
+            m[0],
+            serde_json::from_str(&String::from_utf16(&units).unwrap()).unwrap(),
+        )
+    }
+    for patches in [false, true] {
+        let mut hello = handshake();
+        if patches {
+            hello[6] = 1;
+        }
+        let mut flags = None;
+        let mut page = Session::accept(
+            &hello,
+            "Log",
+            |ui| {
+                let show = ui.state(true);
+                flags = Some(show);
+                ui.scroll(|ui| {
+                    ui.show(show, |ui| {
+                        ui.text("First row").size(200., 22.);
+                    });
+                    for i in 0..20 {
+                        ui.text(format!("Row {i}")).size(200., 22.);
+                    }
+                })
+                .size(240., 99.)
+                .test_id("list");
+            },
+            || {},
+        )
+        .unwrap();
+        page.app.set_text_system(crate::TestFonts);
+        assert_eq!(tree(&mut page).0, 34);
+        let id = page.app.find("list").unwrap();
+        page.app.scroll_to(id, Point::new(0., 3.25));
+        let (tag, moved) = tree(&mut page);
+        if !patches {
+            assert_eq!(tag, 34);
+            assert!(moved.to_string().contains("First row"));
+            continue;
+        }
+        assert_eq!(tag, 130);
+        assert_eq!(moved["shift"].as_array().unwrap().len(), 1);
+        assert!(!moved.to_string().contains("Row 19"));
+        let show = flags.unwrap();
+        page.app.update(|cx| show.set(cx, false));
+        let (_, removed) = tree(&mut page);
+        assert!(!removed["remove"].as_array().unwrap().is_empty());
+        let old = removed["remove"].clone();
+        page.app.update(|cx| show.set(cx, true));
+        let (_, added) = tree(&mut page);
+        assert!(added["set"].to_string().contains("First row"));
+        assert!(!added["order"].as_array().unwrap().is_empty());
+        assert!(!added.to_string().contains(old[0].as_str().unwrap()));
+        page.receive(&[3, 1, 0, 0, 0]).unwrap();
+        assert_eq!(tree(&mut page).0, 34);
+    }
+}
