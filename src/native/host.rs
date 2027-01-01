@@ -156,6 +156,8 @@ impl WindowHandle {
     pub fn native(self, cx: &mut Cx, work: impl FnOnce(&mut WindowContext<'_>) + 'static) {
         self.request(cx, WindowRequest::Host(Box::new(Invoke(Box::new(work)))));
     }
+    /// Queue another native window. Its factory runs on the window thread after the current
+    /// handler returns.
     pub fn open(self, cx: &mut Cx, window: impl FnOnce() -> WindowSpec + 'static) {
         self.native(cx, move |host| host.open(window()));
     }

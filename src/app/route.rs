@@ -258,6 +258,8 @@ impl App {
         self.flush();
         handled
     }
+    /// Dispatch a typed action starting at this view. Returns false when the target is
+    /// unavailable or no handler consumes it.
     pub fn action_at<A: 'static>(&mut self, id: NodeId, action: A) -> bool {
         if !self.begin_input() {
             return false;
@@ -374,6 +376,8 @@ impl App {
         }
         ids
     }
+    /// Locate the frontmost eligible view at a logical window position using the latest
+    /// placement.
     pub fn hit_test(&self, p: Point) -> Option<NodeId> {
         if self.rt.is_failed() {
             return None;
@@ -681,6 +685,8 @@ impl App {
             }
         }
     }
+    /// Move keyboard focus to an available focusable target in the current scope. Pass `None` to
+    /// clear it.
     pub fn focus(&mut self, target: Option<NodeId>) {
         if !self.begin_input() {
             return;
@@ -822,6 +828,7 @@ impl App {
             }
         }
     }
+    /// Route [Event::Activate] to the given view and return whether it was handled.
     pub fn activate(&mut self, id: NodeId) -> bool {
         if !self.begin_input() {
             return false;
@@ -875,6 +882,8 @@ impl App {
             self.send(id, &Event::PointerCancel, false);
         }
     }
+    /// Dispatch input and settle resulting UI changes. Hosts with a system clipboard should use
+    /// [Self::event_with_clipboard].
     pub fn event(&mut self, event: Event) -> bool {
         let mut copied = None;
         let handled = self.event_with_clipboard(event, |text| {
@@ -926,6 +935,8 @@ impl App {
         handled
     }
 
+    /// Route a key with its physical and logical details. The writer must report success before
+    /// a cut deletes any text.
     pub fn key_input_with_clipboard(
         &mut self,
         input: KeyInput,

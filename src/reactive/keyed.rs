@@ -208,9 +208,11 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
         }
     }
 
+    /// Clone the keys in display order. Tracks insertions, removals and moves.
     pub fn keys(self, rx: &Rx) -> Vec<K> {
         self.0.with(rx, |map| map.order.clone())
     }
+    /// Clone the key at a zero-based index, tracking changes to the order.
     pub fn key_at(self, rx: &Rx, index: usize) -> Option<K> {
         self.0.with(rx, |map| map.order.get(index).cloned())
     }
@@ -219,9 +221,11 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
         self.0
             .with(rx, |map| map.order.iter().position(|k| k == key))
     }
+    /// Read the number of entries. This subscribes to the collection order.
     pub fn len(self, rx: &Rx) -> usize {
         self.0.with(rx, |map| map.order.len())
     }
+    /// Check whether there are any entries, subscribing to the order.
     pub fn is_empty(self, rx: &Rx) -> bool {
         self.len(rx) == 0
     }

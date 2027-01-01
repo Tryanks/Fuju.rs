@@ -87,6 +87,40 @@ runtime coalesces notifications and refreshes a memo read in the same batch.
 An unreported write leaves the previous result on screen. Give each window
 its own subscription point when sharing a model between runtimes.
 
+### One model, two windows
+
+Keep the model in its owning window. Send the other window just the value it
+displays. Both windows may run on the same thread, but a handle from one
+runtime cannot be read through the other. Dropping the preview closes the
+address without keeping the owner alive.
+
+```rust
+use fuju::prelude::*;
+
+fn main() {
+    let mut preview = App::new(|_| {});
+    let (displayed, send) = preview.mount(|ui| {
+        let label = ui.state(String::new());
+        ui.text(label);
+        let address = ui.inbox(move |cx, text| { label.set(cx, text); });
+        (label.read(), address)
+    });
+
+    let mut editor = App::new(|_| {});
+    let title = editor.mount(|ui| {
+        let title = ui.state(String::from("Draft"));
+        ui.text_field(title);
+        ui.effect(move |rx| title.cloned(rx), move |_, value| {
+            let _ = send.send(value);
+        });
+        title
+    });
+    editor.update(|cx| title.set(cx, String::from("Ready")));
+    preview.flush();
+    assert_eq!(preview.peek(|rx| displayed.cloned(rx)), "Ready");
+}
+```
+
 ## Keys and row state
 
 Use `ui.each_by(snapshot, key, build)` for small collections supplied as

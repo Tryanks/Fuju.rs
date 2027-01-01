@@ -84,6 +84,7 @@ struct Active {
 }
 
 impl App {
+    /// Borrow the payload for the drag currently over this window.
     pub fn drag_data(&self) -> Option<&DragData> {
         self.drag.active.as_ref().map(|active| &active.data)
     }
@@ -189,6 +190,7 @@ impl App {
         self.tree.borrow_mut().changed = true;
         accepted
     }
+    /// End the current drag without dropping its payload.
     pub fn cancel_drag(&mut self) {
         if self.rt.is_failed() {
             return;
@@ -226,6 +228,8 @@ impl App {
         self.flush();
         accepted
     }
+    /// Offer a host-provided payload at a window position and report whether the drop was
+    /// accepted.
     pub fn drop_external(&mut self, data: DragData, position: Point) -> bool {
         if self.rt.is_failed() {
             return false;
@@ -235,6 +239,8 @@ impl App {
         self.flush();
         accepted
     }
+    /// Offer file paths as drag data, falling back to [Event::Files] if no drop target accepts
+    /// them.
     pub fn drop_files(&mut self, files: Vec<PathBuf>, position: Point) -> bool {
         if self.rt.is_failed() {
             return false;

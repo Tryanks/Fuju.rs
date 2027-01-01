@@ -343,10 +343,13 @@ impl Runtime {
 }
 
 impl Cx<'_> {
+    /// Start a local future owned by this callback's scope. It is dropped when the scope ends.
     pub fn task(&mut self, future: impl Future<Output = ()> + 'static) {
         self.tx.runtime.task(self.scope, future);
     }
 
+    /// Receive ordered messages on the UI thread while the current scope lives. The returned
+    /// address can travel to a worker thread.
     pub fn inbox<M: Send + 'static>(
         &mut self,
         receive: impl FnMut(&mut Cx<'_>, M) + 'static,

@@ -125,9 +125,11 @@ fn distance(p: Point) -> f32 {
 }
 
 impl App {
+    /// Configure pointer and touch recognition for this window.
     pub fn gesture_settings(&mut self) -> &mut GestureSettings {
         &mut self.pointer.settings
     }
+    /// Resolve the cursor to show at the current pointer location.
     pub fn cursor(&self) -> Cursor {
         if self.pointer.middle.is_some() {
             return Cursor::Move;
@@ -166,9 +168,12 @@ impl App {
             })
             .unwrap_or_default()
     }
+    /// Read the most recent modifier state received from the host.
     pub fn modifiers(&self) -> Modifiers {
         self.pointer.modifiers
     }
+    /// Read the last window position in logical pixels. For a signal that clears on exit use
+    /// [WindowHandle::pointer].
     pub fn pointer_position(&self) -> Point {
         self.pointer.position
     }
@@ -433,6 +438,8 @@ impl App {
     pub fn touch(&mut self, id: u64, phase: Touch, position: Point) -> bool {
         self.contact(id, PointerKind::Touch, phase, position, Instant::now())
     }
+    /// Process a timestamped touch or pen contact in window coordinates. Keep the same contact
+    /// ID from start to end or cancellation.
     pub fn contact(
         &mut self,
         id: u64,

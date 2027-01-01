@@ -362,9 +362,11 @@ impl Cx<'_> {
     pub fn prevent_default(&mut self) {
         self.prevent = true
     }
+    /// Check whether the default behavior of the current event has been suppressed.
     pub fn default_prevented(&self) -> bool {
         self.prevent
     }
+    /// Return the owner of this callback and the resources it creates.
     pub fn scope(&self) -> ScopeId {
         self.scope
     }
