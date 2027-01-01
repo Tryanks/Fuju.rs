@@ -374,6 +374,17 @@ Build `App::new`, install a text system, call `resize` and flush. The default `T
 
 A primary touch starts a press. Movement past the touch slop (eight logical pixels by default) cancels the press in a scrollable region. The chosen scroller keeps the pan through release and momentum. The long-press delay and touch slop are available through `App::gesture_settings`. Consuming a raw `Touch` or a `LongPress` takes the contact away from tap recognition. `Pinch` reports the moving center, cumulative scale and clockwise rotation in radians. A host can supply touch IDs and timestamps through `App::contact`.
 
+For a swipe inside a scrolling list, listen for `Event::Pan` in `on_event` or
+`on_capture`. The first event has phase `Touch::Start` and already carries
+the displacement that crossed the threshold. Return true for a direction
+the view handles, for example `travel.x.abs() > travel.y.abs()`. Returning
+false lets another handler or the list take it. The owner receives moves
+and an end or cancellation in the same listener phase. Both the initial
+position and the cumulative displacement are in window coordinates, so
+moving the view with the finger does not feed back into the gesture.
+A second contact cancels a pan before the pinch. A raw touch listener
+also receives cancellation when ownership changes.
+
 `scroll`, `scroll_x` and `scroll_both` choose the axes. For a fixed inner viewport inside a flex scroller, set `layout(|s| s.flex_shrink = 0.)` to keep the parent from shrinking that viewport. A trackpad gesture with reported phases stays with the same viewport, while a new scroll at the edge can reach an outer viewport. Control or Meta with the wheel is left to the application's zoom handler. Use `Event::Scrolled` to observe actual changes and `ScrollSource::is_user` to distinguish user input from focus, layout and programmatic scrolling.
 
 A viewport can opt into middle-button scrolling with `.middle_scroll(true)`.
