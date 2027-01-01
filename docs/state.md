@@ -157,6 +157,51 @@ Keep the list view's `target()` to drive it from events. `scroll_to_row` accepts
 
 Use `remeasure` when an external source such as a font service changes the intrinsic sizes of a range of rows.
 
+### Mixing different views
+
+Use `ui.compose` when the application receives a description of a region
+whose members have different types. The first closure reads state. The
+second emits sibling keys in the desired order, using ordinary control
+flow. Only those two closures run on every change. The builder of each
+member runs once, including when that member moves.
+
+```rust
+use fuju::prelude::*;
+
+fn panel(ui: &mut Ui, status: Read<Option<String>>, compact: Read<bool>) {
+    ui.compose(
+        move |rx| (status.cloned(rx), compact.get(rx)),
+        |out, (notice, compact)| {
+            out.group(
+                "body", compact,
+                |ui, small| ui.column(|_| {}).gap(small.select(|s| if *s { 4. } else { 12. })),
+                |rows| {
+                    if let Some(message) = notice {
+                        rows.bind("notice", message, |ui, text| { ui.text(text); });
+                    }
+                    rows.once("editor", |ui| {
+                        let draft = ui.state(String::new());
+                        ui.text_field(draft).name("Draft");
+                    });
+                },
+            );
+        },
+    );
+}
+```
+
+The input keeps its selection and marked text while the notice appears,
+changes or disappears. A group's children follow any fixed children created
+by its builder. Keys are unique within a parent. Moving to another parent,
+removing the key, or changing the member kind or its value type creates a
+new lifetime. Change the key when switching builders for the same type.
+
+Use `once` for stable captures. For changing arguments, use the read handle
+passed to `bind` or `group` inside bindings and event callbacks. The
+`bind_by` and `group_by` variants accept a comparison for data that cannot
+derive `PartialEq`. A true comparison retains the old value, including its
+callbacks. Values may be owned and non-cloneable.
+
 ## Tasks and lifetimes
 
 Calling a helper function leaves the current scope unchanged. `ui.scope`

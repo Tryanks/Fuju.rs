@@ -4,7 +4,7 @@ use super::*;
 use std::collections::HashMap;
 use taffy::util::ResolveOrZero;
 
-fn reorder(tree: &TreeRef, parent: NodeId, children: Vec<NodeId>) -> bool {
+pub(super) fn reorder(tree: &TreeRef, parent: NodeId, children: Vec<NodeId>) -> bool {
     let mut tree = tree.borrow_mut();
     if tree.nodes[parent].children == children {
         return false;
@@ -23,6 +23,16 @@ fn mount(
     fragment: bool,
     build: impl FnOnce(&mut Ui),
 ) -> NodeId {
+    mount_child(rt, tree, parent, fragment, build).0
+}
+
+pub(super) fn mount_child<R>(
+    rt: &mut Runtime,
+    tree: &TreeRef,
+    parent: NodeId,
+    fragment: bool,
+    build: impl FnOnce(&mut Ui) -> R,
+) -> (NodeId, R) {
     let scope = rt.child(tree.borrow().nodes[parent].scope);
     let id = {
         let mut t = tree.borrow_mut();
@@ -34,16 +44,16 @@ fn mount(
         }
         id
     };
-    build(&mut Ui {
+    let result = build(&mut Ui {
         rt,
         tree: tree.clone(),
         parent: id,
         scope,
     });
-    id
+    (id, result)
 }
 
-fn unmount(rt: &mut Runtime, tree: &TreeRef, id: NodeId, detached: bool) {
+pub(super) fn unmount(rt: &mut Runtime, tree: &TreeRef, id: NodeId, detached: bool) {
     let scope = tree.borrow().nodes[id].scope;
     if detached {
         tree.borrow_mut().drop_branch(id)
@@ -152,13 +162,11 @@ impl Ui<'_> {
                     }
                     (id, state)
                 } else {
-                    let mut item = None;
-                    let id = mount(rt, &tree, parent, true, |ui| {
+                    mount_child(rt, &tree, parent, true, |ui| {
                         let state = ui.state(value);
-                        item = Some(state);
                         build(ui, &k, state.read());
-                    });
-                    (id, item.unwrap())
+                        state
+                    })
                 };
                 next.insert(k, (id, state));
                 order.push(id);

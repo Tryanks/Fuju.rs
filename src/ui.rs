@@ -1121,6 +1121,8 @@ impl View<'_> {
 }
 mod canvas;
 pub(crate) use canvas::LocalPaint;
+mod branch;
+pub use branch::Branch;
 mod list;
 mod list_control;
 pub(crate) use list::refresh_lists;
