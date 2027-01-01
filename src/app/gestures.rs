@@ -53,6 +53,7 @@ pub(super) struct Pointers {
     modifiers: Modifiers,
     clicks: u8,
     click: Option<Click>,
+    suppressed: Vec<(PointerKind, Button)>,
     source: ScrollSource,
     settings: GestureSettings,
     primary: Option<Contact>,
@@ -65,6 +66,27 @@ pub(super) struct Pointers {
     serial: u64,
 }
 impl Pointers {
+    pub(super) fn suppress_release(&mut self, button: Button) {
+        self.click = None;
+        self.suppressed.push((self.kind, button));
+    }
+    pub(super) fn filters_release(&mut self, event: &Event) -> bool {
+        match *event {
+            Event::PointerDown { button, .. } | Event::PointerUp { button, .. } => {
+                if let Some(i) = self
+                    .suppressed
+                    .iter()
+                    .position(|&p| p == (self.kind, button))
+                {
+                    self.suppressed.swap_remove(i);
+                    return matches!(event, Event::PointerUp { .. });
+                }
+            }
+            Event::PointerCancel | Event::WindowFocus(false) => self.suppressed.clear(),
+            _ => {}
+        }
+        false
+    }
     pub(super) fn locate(&mut self, position: Point, kind: PointerKind) {
         self.position = position;
         self.kind = kind;
@@ -367,8 +389,21 @@ impl App {
             .hit_test(position)
             .filter(|&n| self.in_scope(n) && self.available(n));
         if phase == Touch::Start && self.pointer.primary.is_none() {
-            self.cancel_scroll();
             self.set_hover(None);
+            let button = Button::Primary;
+            let modifiers = Modifiers::default();
+            let down = Event::PointerDown {
+                position,
+                button,
+                modifiers,
+            };
+            self.pointer.incoming = Some((kind, 0));
+            self.input_started(&down);
+            if self.outside_press(hit, position, button, modifiers) {
+                self.pointer.click = None;
+                self.flush();
+                return true;
+            }
             let claimed = self.route(
                 &self.path(hit),
                 &Event::Touch {
@@ -379,15 +414,9 @@ impl App {
             );
             let mut hold = None;
             if !claimed {
-                self.pointer_event(
-                    kind,
-                    0,
-                    Event::PointerDown {
-                        position,
-                        button: Button::Primary,
-                        modifiers: Modifiers::default(),
-                    },
-                );
+                self.flush();
+                self.route_input(down);
+                self.flush();
                 if let Some(scope) =
                     hit.and_then(|n| self.tree.borrow().nodes.get(n).map(|n| n.scope))
                 {

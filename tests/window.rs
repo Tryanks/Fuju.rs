@@ -906,3 +906,81 @@ fn a_landing_slot_can_discount_ancestor_adjustments_without_losing_scroll_or_pad
         slot + adjustment
     );
 }
+
+#[test]
+fn consuming_an_outside_press_also_consumes_its_release_and_long_press() {
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let open = ui.state(true);
+        let taps = ui.state(0);
+        handles = Some((open, taps));
+        ui.text("behind")
+            .size(140., 38.)
+            .on_event(move |cx, event| {
+                if matches!(
+                    event,
+                    Event::PointerUp { .. }
+                        | Event::LongPress { .. }
+                        | Event::Touch {
+                            phase: Touch::Start,
+                            ..
+                        }
+                ) {
+                    taps.update(cx, |n| *n += 1);
+                }
+                false
+            });
+        ui.show(open, move |ui| {
+            ui.text("dismiss").on_pointer_down_outside(move |cx, _, _| {
+                open.set(cx, false);
+                true
+            });
+        });
+    });
+    let (open, taps) = handles.unwrap();
+    let p = Point::new(12., 16.);
+    click(&mut app, p);
+    assert_eq!(app.peek(|rx| taps.get(rx)), 0);
+    app.update(|cx| open.set(cx, true));
+    app.touch(1, Touch::Start, p);
+    app.advance(Duration::from_secs(1));
+    app.touch(1, Touch::End, p);
+    assert!(!app.peek(|rx| open.get(rx)));
+    assert_eq!(app.peek(|rx| taps.get(rx)), 0);
+    click(&mut app, p);
+    assert_eq!(app.peek(|rx| taps.get(rx)), 1);
+}
+
+#[test]
+fn repeated_test_ids_follow_visible_document_order_across_remounts() {
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let open = ui.state(true);
+        let mut first = None;
+        let mut second = None;
+        let list = ui
+            .scroll(|ui| {
+                first = Some(ui.text("a").height(50.).test_id("title").id());
+                ui.show(open, |ui| {
+                    ui.text("b").height(50.).test_id("title");
+                });
+                second = Some(ui.text("c").height(50.).test_id("title").id());
+            })
+            .height(50.)
+            .id();
+        handles = Some((list, first.unwrap(), second.unwrap(), open));
+    });
+    let (list, first, last, open) = handles.unwrap();
+    app.flush();
+    assert_eq!(app.find("title"), Some(first));
+    app.scroll_to(list, Point::new(0., 50.));
+    app.flush();
+    let middle = app.find("title").unwrap();
+    assert_ne!(middle, first);
+    assert_ne!(middle, last);
+    app.update(|cx| open.set(cx, false));
+    assert_eq!(app.find("title"), Some(last));
+    app.update(|cx| open.set(cx, true));
+    let fresh = app.find("title").unwrap();
+    assert!(![first, middle, last].contains(&fresh));
+}

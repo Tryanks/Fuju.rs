@@ -401,12 +401,28 @@ impl App {
         self.paint(&mut scene);
         scene
     }
+    /// Look up a test ID, preferring the frontmost match in the viewport
+    /// in the same order as hit testing. A hidden or not yet placed view can still be found
+    /// when no visible instance matches.
     pub fn find(&self, key: &str) -> Option<NodeId> {
-        self.tree
-            .borrow()
-            .nodes
-            .iter()
-            .find_map(|(id, n)| (n.key == key).then_some(id))
+        let tree = self.tree.borrow();
+        let mut placed = None;
+        for &id in tree.order.iter().rev() {
+            let Some(n) = tree.nodes.get(id) else {
+                continue;
+            };
+            if n.key == key {
+                if !n.viewport.is_empty() {
+                    return Some(id);
+                }
+                placed.get_or_insert(id);
+            }
+        }
+        placed.or_else(|| {
+            tree.nodes
+                .iter()
+                .find_map(|(id, n)| (n.key == key).then_some(id))
+        })
     }
     pub fn bounds(&self, id: NodeId) -> Option<Rect> {
         self.tree

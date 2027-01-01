@@ -876,8 +876,64 @@ impl App {
         self.flush();
         handled
     }
+    // Run before a contact reaches its target, including its raw Touch::Start.
+    // The dismissing view can disappear before the corresponding release.
+    pub(super) fn outside_press(
+        &mut self,
+        hit: Option<NodeId>,
+        position: Point,
+        button: Button,
+        modifiers: Modifiers,
+    ) -> bool {
+        if self.dismiss(Dismiss::Outside(hit)) {
+            return true;
+        }
+        let path = self.path(hit);
+        let listeners: Vec<_> = {
+            let tree = self.tree.borrow();
+            tree.order
+                .iter()
+                .rev()
+                .copied()
+                .filter(|&id| {
+                    tree.nodes[id].watches_outside && !path.contains(&id) && self.in_scope(id)
+                })
+                .collect()
+        };
+        self.pointer.target = hit;
+        self.pointer.prevent = false;
+        let outside = Event::PointerDownOutside {
+            position,
+            button,
+            modifiers,
+        };
+        let handled = listeners
+            .into_iter()
+            .any(|id| self.send(id, &outside, false));
+        self.pointer.target = None;
+        let prevented = std::mem::take(&mut self.pointer.prevent);
+        handled || prevented
+    }
     fn dispatch(&mut self, event: Event) -> bool {
         self.input_started(&event);
+        if self.pointer.filters_release(&event) {
+            return true;
+        }
+        if let Event::PointerDown {
+            position,
+            button,
+            modifiers,
+        } = event
+        {
+            let hit = self.hit_test(position).filter(|&id| self.in_scope(id));
+            if self.outside_press(hit, position, button, modifiers) {
+                self.pointer.suppress_release(button);
+                return true;
+            }
+        }
+        self.route_input(event)
+    }
+    pub(super) fn route_input(&mut self, event: Event) -> bool {
         // Until the input method commits, even a capture listener must not
         // submit the form or dismiss a popup on a composition key.
         if let Event::Key {
@@ -928,44 +984,6 @@ impl App {
             | Event::PointerMove(position)
             | Event::Scroll { position, .. } => {
                 let hit = self.hit_test(*position).filter(|&id| self.in_scope(id));
-                if let Event::PointerDown {
-                    position,
-                    button,
-                    modifiers,
-                } = event
-                {
-                    if self.dismiss(Dismiss::Outside(hit)) {
-                        return true;
-                    }
-                    let path = self.path(hit);
-                    let listeners: Vec<_> = {
-                        let tree = self.tree.borrow();
-                        tree.order
-                            .iter()
-                            .rev()
-                            .copied()
-                            .filter(|&id| {
-                                tree.nodes[id].watches_outside
-                                    && !path.contains(&id)
-                                    && self.in_scope(id)
-                            })
-                            .collect()
-                    };
-                    self.pointer.target = hit;
-                    self.pointer.prevent = false;
-                    let outside = Event::PointerDownOutside {
-                        position,
-                        button,
-                        modifiers,
-                    };
-                    let handled = listeners
-                        .into_iter()
-                        .any(|id| self.send(id, &outside, false));
-                    self.pointer.target = None;
-                    if handled || std::mem::take(&mut self.pointer.prevent) {
-                        return true;
-                    }
-                }
                 let target = hit.filter(|&id| self.available(id));
                 if self.pointer.kind != PointerKind::Touch {
                     self.set_hover(target);
@@ -1043,11 +1061,12 @@ impl App {
                     .find(|&id| {
                         let t = self.tree.borrow();
                         let n = &t.nodes[id];
-                        n.clickable
-                            || n.editor.is_some()
-                            || n.custom.is_some()
-                            || n.active.is_some()
-                            || n.interaction.is_some()
+                        n.pointer_events == PointerEvents::Auto
+                            && (n.clickable
+                                || n.editor.is_some()
+                                || n.custom.is_some()
+                                || n.active.is_some()
+                                || n.interaction.is_some())
                     })
                     .or(target);
                 if let Some(id) = self.pressed {

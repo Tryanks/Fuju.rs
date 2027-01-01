@@ -220,6 +220,10 @@ keyboard. Password and terminal fields ignore autocorrection. On the
 web, the browser controls the software keyboard and receives the
 `enterkeyhint` attribute. Use a capture shortcut to reserve Enter.
 
+Use `on_pointer_down_outside` to close a panel on an outside press.
+Returning `true` consumes the whole press, including its matching release
+or long press, even if closing the panel removes it before the next frame.
+
 ### Drag and drop
 
 Use `drag_source` to turn a press into a typed drag after movement, or after a touch and hold. The callback returns the value to carry, or `None` to decline. A drag owns that value until release or cancellation, even when the source row scrolls out of a lazy list. A target's `on_drop` receives a borrowed value and the drop point in local coordinates. Return false to pass the drop to an ancestor. Observe `Event::Drag` to draw feedback during enter, over and leave. A mounted source receives `DragFinished` with the result. Escape cancels a drag before it can dismiss a dialog.
@@ -501,6 +505,10 @@ The final pass supplies tight limits. Place each child at most once with `place`
 Placements during trial passes have no effect. Use `is_final` when saving geometry for painting. Leave application state, selection and scrolling alone during all layout passes. Read reactive inputs in `update` and request a new layout with `inv.layout()`. For changes that only affect style, `layout_with(input, |style, value| …)` binds individual Taffy properties.
 
 ## Headless hosts
+
+Give views stable `test_id` values. If a row template repeats an ID,
+`App::find` prefers the frontmost match in the viewport, in hit-test
+order. Use a unique ID when the test needs a specific instance.
 
 Use `App::mount` to add content or register services on an existing
 window. The function runs once in the window's root scope and can
