@@ -59,7 +59,9 @@ or per-user authorization.
   Paths become SVG. Images arrive as premultiplied RGBA bitmaps. Applications
   can supply decoded pixels with `Image::rgba`.
 - The browser schedules frames with `requestAnimationFrame`. A hidden tab can
-  suspend that clock. A stable frame can retain the whole scene. On a partial
+  suspend that clock. The server still handles worker messages, file
+  transfers and window requests, including closing the page. A stable
+  frame can retain the whole scene. On a partial
   update, the client keeps unchanged elements in place. A refused frame
   triggers a full repaint. A page needs a live connection for interaction.
 - The page sends pointer, wheel, focus and key events. Buttons and other
