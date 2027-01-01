@@ -83,6 +83,14 @@ Native renderers cache a raster of the vector at its current scale. A
 single path surface is limited to 16,777,216 pixels. The browser receives
 path commands and gradient stops.
 
+`Canvas::text` draws a single line at a baseline. A window reuses the
+advance of short runs across draws, including draws at another color or
+position. Changing the typeface, fallback order, OpenType settings, size,
+weight or slope gives the run a different key. Replacing the text system
+clears the cache. A custom `TextSystem` can implement `advance` to skip
+caret computation. It must return the width from `measure`, including
+trailing spaces.
+
 ## Where a draw goes
 
 The UI walks its elements in paint order and calls a

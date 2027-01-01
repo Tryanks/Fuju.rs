@@ -171,10 +171,14 @@ impl Fonts {
         }
     }
 
-    fn metrics(&self, text: &str, font: &Font) -> Result<TextMetrics> {
-        let (layout, line) = self.layout(text, font)?;
+    fn width(layout: &IDWriteTextLayout) -> Result<f32> {
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe { layout.GetMetrics(&mut metrics)? }
+        Ok(metrics.widthIncludingTrailingWhitespace)
+    }
+
+    fn metrics(&self, text: &str, font: &Font) -> Result<TextMetrics> {
+        let (layout, line) = self.layout(text, font)?;
         let mut carets = Vec::new();
         let mut utf16 = 0;
         let mut hit = Default::default();
@@ -191,7 +195,7 @@ impl Fonts {
         }
         carets.push((text.len(), end));
         Ok(TextMetrics {
-            width: metrics.widthIncludingTrailingWhitespace,
+            width: Self::width(&layout)?,
             ascent: line.baseline,
             descent: line.height - line.baseline,
             carets,
@@ -200,6 +204,12 @@ impl Fonts {
 }
 
 impl TextSystem for Fonts {
+    fn advance(&self, text: &str, font: &Font) -> f32 {
+        self.layout(text, font)
+            .and_then(|(layout, _)| Self::width(&layout))
+            .expect("DirectWrite layout failed")
+    }
+
     fn measure(&self, text: &str, font: &Font) -> TextMetrics {
         self.metrics(text, font).expect("DirectWrite layout failed")
     }

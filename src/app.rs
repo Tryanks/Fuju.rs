@@ -29,6 +29,7 @@ pub struct App {
     rt: Runtime,
     pub(crate) tree: TreeRef,
     fonts: Rc<dyn TextSystem>,
+    widths: crate::text::CanvasWidths,
     size: Size,
     scale: f32,
     focus: Option<NodeId>,
@@ -75,6 +76,7 @@ impl App {
             rt,
             tree,
             fonts,
+            widths: Default::default(),
             size: WindowInfo::default().size,
             scale: 1.,
             focus: None,
@@ -96,6 +98,7 @@ impl App {
     }
     pub fn set_text_system(&mut self, fonts: impl TextSystem + 'static) {
         self.fonts = Rc::new(fonts);
+        self.widths = Default::default();
         let slot = self.window().fonts;
         self.rt.run(self.rt.root(), |cx| {
             slot.update(cx, |f| *f = self.fonts.clone())
@@ -315,6 +318,7 @@ impl App {
             if n.redraw || n.painted_as_field != native {
                 n.rebuild(
                     self.fonts.as_ref(),
+                    &mut self.widths,
                     self.window_focused && self.focus == Some(id),
                     native,
                 );

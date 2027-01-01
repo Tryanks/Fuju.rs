@@ -91,6 +91,10 @@ impl Fonts {
 }
 
 impl TextSystem for Fonts {
+    fn advance(&self, text: &str, font: &Font) -> f32 {
+        line(self, text, font).1.width
+    }
+
     fn measure(&self, text: &str, font: &Font) -> TextMetrics {
         let (line, m) = line(self, text, font);
         let mut indices = vec![Caret::default()];
