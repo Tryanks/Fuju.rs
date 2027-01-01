@@ -197,6 +197,15 @@ impl WindowHandle {
         self.requests
             .update(cx, |q| q.push(ui::Request::FocusAction(action)));
     }
+    /// Run once when the window's current UI requests, including follow-up
+    /// focus changes, commands and layout, have settled. Callbacks run in
+    /// registration order and expire with the registering scope. This does
+    /// not wait for replies from the host or for a frame to be presented.
+    pub fn after_requests(self, cx: &mut Cx, f: impl FnOnce(&mut Cx) + 'static) {
+        let entry = ui::AfterRequests(cx.scope(), Box::new(f));
+        self.requests
+            .update(cx, |q| q.push(ui::Request::After(entry)));
+    }
     pub fn request(self, cx: &mut Cx, request: WindowRequest) {
         self.requests
             .update(cx, |q| q.push(ui::Request::Window(request)));

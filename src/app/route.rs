@@ -1158,6 +1158,7 @@ impl App {
         for req in requests {
             match req {
                 ui::Request::Window(request) => self.queue_window_request(request),
+                ui::Request::After(entry) => self.after_requests.push(entry),
                 ui::Request::Focus(id)
                     if self.available(id)
                         && self.in_scope(id)

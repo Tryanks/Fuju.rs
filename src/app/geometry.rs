@@ -156,6 +156,11 @@ pub struct Arrangement {
     /// Origin inherited from the parent in window coordinates, including
     /// ancestor placement and scrolling, before this box's layout offset.
     pub inherited: Point,
+    /// Cumulative translations from ancestor [View::place] adjustments,
+    /// in window coordinates. Subtract this from the current origin to
+    /// locate a landing slot while its ancestors animate. Layout offsets,
+    /// scrolling and ordinary transforms are not adjustments.
+    pub placement_offset: Point,
     /// Maps the local border box into the window.
     pub transform: Affine,
     /// Rectangular clip in window coordinates. An adjustment can narrow

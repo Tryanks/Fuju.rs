@@ -1265,8 +1265,11 @@ mod shortcuts;
 pub(crate) use shortcuts::NavigateBack;
 use shortcuts::{ActionHandler, Binding, CapturedKey};
 
+pub(crate) struct AfterRequests(pub ScopeId, pub Box<dyn FnOnce(&mut Cx)>);
+
 pub(crate) enum Request {
     Window(WindowRequest),
+    After(AfterRequests),
     Focus(NodeId),
     Edit(NodeId, TextEdit),
     Reveal(NodeId),

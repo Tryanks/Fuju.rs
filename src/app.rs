@@ -44,6 +44,7 @@ pub struct App {
     clipboard: Option<String>,
     transfer: Option<(NodeId, edit::Transfer)>,
     focus_stack: Vec<(NodeId, Option<NodeId>)>,
+    after_requests: Vec<ui::AfterRequests>,
     // Layout can settle long before the host is ready to present it.
     redraw_pending: bool,
     clear: Color,
@@ -84,6 +85,7 @@ impl App {
             clipboard: None,
             transfer: None,
             focus_stack: vec![],
+            after_requests: Vec::new(),
             redraw_pending: false,
             clear: Color::WHITE,
             window_focused: true,
@@ -215,7 +217,7 @@ impl App {
                 if ui::refresh_lists(&mut self.rt, &self.tree) {
                     continue;
                 }
-            } else if !settling && !self.has_requests() {
+            } else if !settling && self.after_requests.is_empty() && !self.has_requests() {
                 return;
             }
             // Focus, scroll and host callbacks can queue writes without
@@ -228,10 +230,21 @@ impl App {
             {
                 continue;
             }
-            if !self.publish_geometry() {
+            if self.publish_geometry() {
+                settling = false;
+                continue;
+            }
+            if self.after_requests.is_empty() {
                 return;
             }
-            settling = false;
+            // A command can queue focus and edits of its own. Let those
+            // settle and publish their geometry before running callbacks.
+            for ui::AfterRequests(scope, f) in std::mem::take(&mut self.after_requests) {
+                if self.rt.is_alive(scope) {
+                    self.rt.run(scope, f);
+                }
+            }
+            settling = true;
         }
         // Last-pass virtualization may have removed nodes from the old paint order.
         // Defer further row changes, but always publish a valid layout to the host.

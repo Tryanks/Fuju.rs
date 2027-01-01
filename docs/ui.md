@@ -74,6 +74,12 @@ fn panel(ui: &mut Ui, fraction: Read<f32>) {
 
 These functions may run several times in a frame. They use current inputs without advancing time or assigning state. Adjustments run in declaration order. Ancestor clips always apply. Use `Ui::effect` with geometry for notifications and `Ui::after_frame` for work after drawing.
 
+For a drag target inside an animated container, subtract
+`at.placement_offset` from `at.bounds().origin()` to get the destination
+without the ancestors' temporary translations. The result still includes
+scrolling and normal layout. `at.inherited` gives the parent's origin in
+window coordinates before this box's own layout offset.
+
 ## Input
 
 Register `on_capture` for interception and `on_event` for bubbling. Wheel events only bubble. `cx.event_info()` supplies window coordinates, target and current node IDs, pointer kind, modifiers and click count. Use `cx.capture_pointer()` on a primary press to take the capture, or `cx.prevent_default()` to suppress default handling while allowing other listeners to run. Decorate a subtree with `pointer_events(PointerEvents::None)` to let pointer hits through it. Set a cursor with `View::cursor` or implement `Element::cursor` for a region within an element. A handler returns true to consume its event. Pointer positions arrive in element coordinates. Primary presses capture movement through release or cancellation. An `on_activate` surface is keyboard focusable. Tab and Shift+Tab traverse the current scope. Use `role`, `name`, `selected` and `enabled` to describe the control independently of its drawing. Use `View::interaction()` to read hover, press and focus state for a custom presentation.
@@ -131,6 +137,12 @@ Use `App::has_action` to query whether the path has a handler.
 For heterogeneous command registries, use `view.bind_command` with
 `Rc<dyn Any>` and `window.dispatch` with `Box<dyn Any>`. Both dispatch the
 underlying concrete value, so a single typed handler serves both sources.
+
+If closing the menu would change where the action goes, call
+`window.after_requests(cx, move |cx| …)` after dispatch. It runs in the
+same update once the UI requests and the focus and layout changes they
+cause have settled. A callback expires with its scope. It does not wait
+for the OS to answer a clipboard request or for the next frame.
 
 A menu can use `ui.shortcuts()` to observe the focus path. Its first
 snapshot arrives after layout. `map.for_action(&action)` returns the
@@ -253,7 +265,7 @@ not change it. The popover follows scrolling and transforms, and hides
 when the anchor leaves the viewport. In a custom host,
 `PopupOptions::position_in` accepts its full bounds when visible and `None` when hidden.
 
-A `NonModal` popup stays in its enclosing focus scope. An outside press can both dismiss it and activate the target. A `Passive` popup lets input through, including when it contains a focusable element. The top interactive popup in the active scope handles dismissal. An ordinary surface, such as a row being renamed in place, can also register `on_pointer_down_outside`. Return true to consume that press.
+A `NonModal` popup stays in its enclosing focus scope. Pressing a menu item with no focus target in the popup preserves the current field and its selection. An outside press can both dismiss it and activate the target. A `Passive` popup lets input through, including when it contains a focusable element. The top interactive popup in the active scope handles dismissal. An ordinary surface, such as a row being renamed in place, can also register `on_pointer_down_outside`. Return true to consume that press.
 
 ## Text
 

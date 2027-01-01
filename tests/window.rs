@@ -830,3 +830,79 @@ fn a_parent_anchored_popup_tracks_the_enclosing_box_across_a_fragment() {
         }
     }
 }
+
+#[test]
+fn menu_cleanup_sees_focus_and_layout_from_the_command_it_dispatched() {
+    struct Edit;
+    let mut result = None;
+    let mut app = App::new(|ui| {
+        let window = ui.window();
+        let open = ui.state(true);
+        let done = ui.state(false);
+        result = Some(done);
+        let value = ui.state(String::new());
+        let mut field = ui.text_field(value).height(24.);
+        let target = field.target();
+        let geometry = field.geometry();
+        ui.show(open, move |ui| {
+            ui.text("Edit").test_id("edit").on_activate(move |cx| {
+                window.after_requests(cx, |_| panic!("the menu has gone"));
+                open.set(cx, false);
+            });
+        });
+        ui.root().on_action(move |cx, _: &Edit| {
+            target.focus(cx);
+            true
+        });
+        ui.text("Go").test_id("go").on_activate(move |cx| {
+            window.action(cx, Edit);
+            window.after_requests(cx, move |cx| {
+                assert_eq!(window.input().get(cx).focused, Some(target.id()));
+                assert!(geometry.get(cx).arranged);
+                target.blur(cx);
+                window.after_requests(cx, move |cx| {
+                    assert_eq!(window.input().get(cx).focused, None);
+                    done.set(cx, true);
+                });
+            });
+        });
+    });
+    app.flush();
+    app.activate(app.find("edit").unwrap());
+    app.activate(app.find("go").unwrap());
+    assert!(app.peek(|rx| result.unwrap().get(rx)));
+    assert!(app.focused().is_none());
+}
+
+#[test]
+fn a_landing_slot_can_discount_ancestor_adjustments_without_losing_scroll_or_padding() {
+    let seen = Rc::new(Cell::new((Point::ZERO, Point::ZERO)));
+    let mut app = App::new(|ui| {
+        let seen = seen.clone();
+        ui.scroll(|ui| {
+            ui.column(|ui| {
+                ui.text("first").height(45.);
+                ui.text("slot").test_id("slot").height(25.).place(move |p| {
+                    seen.set((p.placement_offset, p.bounds().origin() - p.placement_offset));
+                });
+                ui.text("last").height(120.);
+            })
+            .padding(5.)
+            .place(|p| p.translate(Point::new(-2.5, 3.5)));
+        })
+        .height(100.)
+        .test_id("list")
+        .transform(Affine::translate(4., 7.))
+        .place(|p| p.translate(Point::new(8., -6.)));
+    });
+    app.flush();
+    app.scroll_to(app.find("list").unwrap(), Point::new(0., 20.5));
+    app.flush();
+    let (adjustment, slot) = seen.get();
+    assert_eq!(adjustment, Point::new(5.5, -2.5));
+    assert_eq!(slot, Point::new(9., 36.5));
+    assert_eq!(
+        app.bounds(app.find("slot").unwrap()).unwrap().origin(),
+        slot + adjustment
+    );
+}

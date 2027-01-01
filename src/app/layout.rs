@@ -255,6 +255,7 @@ impl Node {
 struct ChildPlacement {
     bounds: Rect,
     shape: Option<ClipShape>,
+    offset: Point,
     list_y: Option<f32>,
 }
 
@@ -263,6 +264,7 @@ impl From<Rect> for ChildPlacement {
         Self {
             bounds,
             shape: None,
+            offset: Point::ZERO,
             list_y: None,
         }
     }
@@ -440,6 +442,7 @@ impl Tree {
         ChildPlacement {
             bounds: mut clip,
             shape: placed_clip,
+            mut offset,
             list_y,
         }: ChildPlacement,
         mut opacity: f32,
@@ -481,11 +484,16 @@ impl Tree {
             if let Some(adjust) = &n.adjust {
                 let mut arranged = Arrangement {
                     inherited: parent.point(Point::ZERO),
+                    placement_offset: offset,
                     size,
                     transform: world,
                     clip,
                 };
                 adjust(&mut arranged);
+                offset += Point::new(
+                    arranged.transform.tx - world.tx,
+                    arranged.transform.ty - world.ty,
+                );
                 world = arranged.transform;
                 clip = clip.intersection(arranged.clip);
             }
@@ -595,6 +603,7 @@ impl Tree {
                     ChildPlacement {
                         bounds: enclosure,
                         shape: precise,
+                        offset,
                         list_y: None,
                     },
                     opacity,
@@ -609,6 +618,7 @@ impl Tree {
             for i in 1..n.children.len() - 1 {
                 let child = self.nodes[id].children[i];
                 let placement = ChildPlacement {
+                    offset,
                     list_y: Some(y as f32),
                     ..clip.into()
                 };
@@ -619,7 +629,17 @@ impl Tree {
             for i in 0..n.children.len() {
                 let child = self.nodes[id].children[i];
                 if self.nodes[child].overlay.is_none() {
-                    self.place(child, fonts, world, clip.into(), opacity, enabled)
+                    self.place(
+                        child,
+                        fonts,
+                        world,
+                        ChildPlacement {
+                            offset,
+                            ..clip.into()
+                        },
+                        opacity,
+                        enabled,
+                    )
                 }
             }
         }
