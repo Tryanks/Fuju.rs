@@ -304,6 +304,34 @@ fn meter(ui: &mut Ui, source: Read<f32>) {
 
 Reads in `update` register dependencies. Call `inv.layout()` instead of `inv.paint()` when the intrinsic size changes. The host can reuse local drawing commands across frames. Keep painting free of state changes. For simple static drawing use `ui.canvas`. For animated values use `ui.animate(source, duration, easing)` and bind the returned read handle. A transition can change target while in motion.
 
+For custom curves, pass an ordinary Rust function to `ui.animate_with`.
+It receives a fraction of the duration. A new destination starts at the last
+shown value. Repeating a destination leaves the original deadline intact.
+Numbers, points, sizes, rectangles, edge widths, corner radii and colors
+implement `Interpolate`. Color fades use premultiplied sRGB. For rotation,
+animate the angle and build the transform from that angle.
+
+```rust
+use fuju::prelude::*;
+use std::time::Duration;
+
+fn activity(ui: &mut Ui, busy: Read<bool>) {
+    let phase = ui.cycle_while(Duration::from_secs(1), 0.25, move |rx| busy.get(rx));
+    ui.row(|_| {})
+        .size(30., 3.)
+        .background(Color::hex(0x24878c))
+        .opacity(phase.select(|v| 0.6 - 0.4 * (v * std::f32::consts::TAU).cos()))
+        .visible(busy);
+}
+```
+
+`cycle(period, rest)` repeats a phase from zero to one. `cycle_while`
+also checks the supplied condition, which can track visibility. Inactive
+cycles use the resting value and stop requesting frames. This includes
+occluded and suspended windows and the system preference for reduced motion.
+A new active interval starts at zero. The caller controls visibility within
+the window, including a branch left mounted with `.visible(false)`.
+
 ### Containers with their own layout
 
 Use `ui.element_with_children(element, |ui| { … })` to lay out ordinary children yourself. This works for an inline flow with links and embedded controls, for example. Implement `Element::layout`. Its `LayoutChildren` contains direct, visible children in source order, including the current contents of structural branches. Call `measure` or `measure_with_baseline` as often as necessary. Use `Limits::UNBOUNDED` for natural sizes, `Limits::loose` for an upper bound or `Limits::tight` for a fixed size. Return the desired size of the content area, excluding the container's padding and border.
